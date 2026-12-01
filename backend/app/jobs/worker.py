@@ -56,16 +56,21 @@ def after(job, result: dict) -> None:
             queue.enqueue("embed", {}, trigger="auto")
 
 
-def idle_embed() -> bool:
-    """Embed pending chunks in large batches while no background job is queued. Returns True if work was done."""
+def embed_loop() -> None:
+    """Dedicated embedder: continuously turns new chunks into vectors, independent of whichever jobs are running."""
     from app.cache.redis_cache import cache
     from app.ingestion.pipeline import embed_pending
 
-    r = embed_pending(limit=512, batch=128)
-    if r["embedded"]:
-        cache.bump_kb_version()
-        LOG.info("embedded %d chunks", r["embedded"])
-    return bool(r["embedded"])
+    while not STOP.is_set():
+        try:
+            r = embed_pending(limit=512, batch=64)
+            if r["embedded"]:
+                cache.bump_kb_version()
+                LOG.info("embedded %d chunks", r["embedded"])
+                continue
+        except Exception:
+            LOG.exception("embedding loop error")
+        STOP.wait(5)
 
 
 def lane_loop(lane: str) -> None:
@@ -74,8 +79,6 @@ def lane_loop(lane: str) -> None:
         try:
             job = queue.claim(lane)
             if job is None:
-                if lane == "background" and idle_embed():
-                    continue
                 STOP.wait(3)
                 continue
             LOG.info("starting job %s (%s)", job.id, job.job_type)
@@ -134,7 +137,8 @@ def main() -> None:
             pass
     threads = [threading.Thread(target=lane_loop, args=("crawl",), name="lane-crawl", daemon=True),
                threading.Thread(target=lane_loop, args=("background",), name="lane-background", daemon=True),
-               threading.Thread(target=scheduler_loop, name="scheduler", daemon=True)]
+               threading.Thread(target=scheduler_loop, name="scheduler", daemon=True),
+               threading.Thread(target=embed_loop, name="embedder", daemon=True)]
     for t in threads:
         t.start()
     while not STOP.wait(1):

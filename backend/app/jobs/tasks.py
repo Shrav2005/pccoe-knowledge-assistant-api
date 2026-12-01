@@ -74,25 +74,51 @@ def ocr_document(doc_id: int) -> dict:
     return {"pages": done}
 
 
+OCR_PRIORITY_SQL = (
+    "SELECT d.id FROM documents d WHERE d.id = ANY(:ids) ORDER BY "
+    "CASE WHEN d.category IN ('notices','calendar','exams','rules','fees','admissions','syllabus','scholarship','faculty','hostel') THEN 0 "
+    "WHEN d.category IN ('finance','accreditation') OR d.original_url ~* '(balance|audit|magazine|newsletter|brochure)' THEN 2 ELSE 1 END, "
+    "d.expected_units, d.id")
+
+
+def _prioritise(ids: list[int]) -> list[int]:
+    """Small, student-relevant scans (timetables, notices, rules, fees) first; large archives last."""
+    if not ids:
+        return []
+    with session_scope() as s:
+        return list(s.scalars(text(OCR_PRIORITY_SQL), {"ids": list(ids)}).all())
+
+
 def run_ocr(job_id: int, params: dict) -> dict:
     if not ocr.available():
         queue.log(job_id, "OCR engine unavailable; scanned pages remain marked 'needs_ocr'", "warning")
         return {"status": "failed", "progress": {"error": "ocr unavailable"}}
     with session_scope() as s:
         doc_ids = s.scalars(text("SELECT DISTINCT d.id FROM documents d JOIN document_units u ON u.document_id=d.id "
-                                 "WHERE u.status='needs_ocr' ORDER BY d.id")).all()
+                                 "WHERE u.status='needs_ocr'")).all()
     total_pages = 0
     stats = {"documents": len(doc_ids), "done_documents": 0, "pages": 0}
     queue.log(job_id, f"OCR queued for {len(doc_ids)} documents")
     workers = max(1, int(params.get("workers", 2)))
+    seen: set[int] = set()
+
+    def next_batch() -> list[int]:
+        """Documents still needing OCR (re-checked, so scans added by a concurrent crawl are picked up too)."""
+        with session_scope() as s:
+            ids = s.scalars(text("SELECT DISTINCT d.id FROM documents d JOIN document_units u ON u.document_id=d.id "
+                                 "WHERE u.status='needs_ocr'")).all()
+        fresh = _prioritise([i for i in ids if i not in seen])
+        stats["documents"] = len(seen) + len(fresh)
+        return fresh
+
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ocr") as pool:
         futures = {}
-        it = iter(doc_ids)
-        for _ in range(workers):
-            d = next(it, None)
-            if d is not None:
+        pending = _prioritise(list(doc_ids))
+        while pending or futures:
+            while pending and len(futures) < workers:
+                d = pending.pop(0)
+                seen.add(d)
                 futures[pool.submit(ocr_document, d)] = d
-        while futures:
             for f in list(futures):
                 if f.done():
                     did = futures.pop(f)
@@ -107,9 +133,8 @@ def run_ocr(job_id: int, params: dict) -> dict:
                         for g in futures:
                             g.result()
                         return {"status": "paused" if state == "pausing" else "cancelled", "progress": stats}
-                    d = next(it, None)
-                    if d is not None:
-                        futures[pool.submit(ocr_document, d)] = d
+            if not pending and len(futures) < workers:
+                pending = next_batch()
             time.sleep(0.5)
     queue.log(job_id, f"OCR finished: {stats}")
     return {"status": "succeeded", "progress": stats}
