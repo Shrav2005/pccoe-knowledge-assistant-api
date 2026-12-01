@@ -16,7 +16,7 @@ if (-not (Test-Path .env)) {
         -replace '^ADMIN_TOKEN=.*', "ADMIN_TOKEN=$(RandHex 48)" | Set-Content -Encoding utf8 .env
     Write-Host 'Created .env with random secrets.'
 }
-docker compose build
-docker compose up -d
+& (Join-Path $PSScriptRoot "build.ps1")
+
 Write-Host "`nStarting... open http://127.0.0.1:8800 once 'docker compose ps' shows the api as healthy."
 Write-Host "Register the username listed in ADMIN_USERS (default 'admin') to get the admin dashboard, then start a crawl from Jobs."

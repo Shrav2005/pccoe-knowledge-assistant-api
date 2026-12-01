@@ -23,6 +23,7 @@ click **Start incremental sync** to crawl the PCCOE sites. Answers improve as pa
 | Command | What it does |
 |---|---|
 | `.\scripts\start.ps1` | Start / restart all services (never creates duplicates) |
+| `.\scripts\build.ps1` | Rebuild the image after code changes (OneDrive-safe) and restart |
 | `.\scripts\stop.ps1` | Stop services (data is kept) |
 | `.\scripts\backup.ps1` | Database dump + document archive into `backups\` |
 | `.\scripts\restore.ps1 -DbDump backups\x.dump [-StorageArchive backups\y.tgz]` | Restore (asks for confirmation) |
