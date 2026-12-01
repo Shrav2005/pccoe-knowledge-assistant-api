@@ -27,7 +27,8 @@ def _overlaps(b, rects) -> bool:
     return False
 
 
-TABLE_BUDGET_S = 25.0  # per document: table structure is best-effort; text is always extracted
+TABLE_BUDGET_S = 5.0  # per document. find_tables is pure Python (holds the GIL), so it is bounded tightly; text is always extracted
+TABLE_MAX_PAGES = 15  # larger documents skip table detection entirely
 
 
 def _page_blocks(page: "pymupdf.Page", budget: dict | None = None) -> list[Block]:
@@ -38,7 +39,7 @@ def _page_blocks(page: "pymupdf.Page", budget: dict | None = None) -> list[Block
     try:
         n_draw = len(page.get_drawings()) if (budget is None or budget["left"] > 0) else 0
         # ruled tables need drawn lines; skip the (slow) finder otherwise, on extremely dense pages, or once the budget is spent
-        if 8 <= n_draw <= 4000:
+        if 8 <= n_draw <= 600:
             t0 = _time.perf_counter()
             for t in page.find_tables().tables:
                 rows = [[_clean(str(c or "")) for c in row] for row in t.extract()]
@@ -103,7 +104,7 @@ def parse_pdf(data: bytes) -> ParsedDocument:
     except Exception:
         pass
     units: list[Unit] = []
-    budget = {"left": TABLE_BUDGET_S}
+    budget = {"left": TABLE_BUDGET_S if doc.page_count <= TABLE_MAX_PAGES else 0.0}
     for i in range(doc.page_count):
         n = i + 1
         try:
