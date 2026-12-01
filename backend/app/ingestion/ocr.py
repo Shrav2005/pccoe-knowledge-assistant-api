@@ -19,7 +19,9 @@ def _get():
     if engine is None:
         from rapidocr import RapidOCR
 
-        engine = _local.engine = RapidOCR()
+        # cap ONNX threads: the default (-1 = every core) oversubscribes the CPU shared with embedding and crawling
+        engine = _local.engine = RapidOCR(params={"EngineConfig.onnxruntime.intra_op_num_threads": 2,
+                                                  "EngineConfig.onnxruntime.inter_op_num_threads": 1, "Global.log_level": "warning"})
     return engine
 
 
