@@ -123,6 +123,10 @@ def scheduler_loop() -> None:
 
 def main() -> None:
     setup_logging()
+    import faulthandler
+
+    if hasattr(signal, "SIGUSR1"):  # `docker kill -s USR1 <worker>` dumps every thread's stack to the log (diagnostics)
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
     from app.ingestion.pipeline import seed_reference_data
 
     seed_reference_data()
