@@ -1,0 +1,10 @@
+.git
+.venv
+**/node_modules
+**/dist
+**/__pycache__
+*.pyc
+backend/data
+backend/.env
+.env
+**/*.log
