@@ -132,6 +132,7 @@ def upsert_document(s: Session, source: Source, parsed: ParsedDocument, *, data:
     doc.title = title
     doc.download_url = source.url
     doc.filename = unquote(urlparse(source.url).path.rsplit("/", 1)[-1])[:300]
+    same_file = bool(doc.checksum) and doc.checksum == checksum  # re-indexing an unchanged original (e.g. reprocess job)
     doc.file_format = fmt
     doc.checksum = checksum
     doc.file_size = len(data)
@@ -155,6 +156,8 @@ def upsert_document(s: Session, source: Source, parsed: ParsedDocument, *, data:
             row = DocumentUnit(document_id=doc.id, unit_type=u.unit_type, unit_number=u.number)
             s.add(row)
         keep.add(key)
+        if same_file and u.status == "needs_ocr" and row.extraction_method and "ocr" in row.extraction_method:
+            continue  # same bytes, page already OCR'd: keep the OCR text instead of queueing it again
         row.label, row.text, row.blocks, row.char_count = (u.label or "")[:500], txt, blocks_to_json(u.blocks), len(txt)
         row.extraction_method, row.ocr_confidence, row.status = u.method, u.ocr_confidence, u.status
     stale = [r.id for k, r in existing.items() if k not in keep]

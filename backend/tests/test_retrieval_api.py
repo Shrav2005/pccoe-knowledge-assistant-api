@@ -211,3 +211,34 @@ def test_login_throttling(clean_db):
         c.post("/api/auth/register", json={"username": "carol", "password": "carol-password"})
         codes = [c.post("/api/auth/login", json={"username": "carol", "password": "wrong"}).status_code for _ in range(6)]
         assert codes[:5] == [401] * 5 and codes[5] == 429
+
+
+def test_reprocess_keeps_ocr_text_for_unchanged_files(clean_db):
+    from app.db.models import DocumentUnit
+
+    url = "https://www.pccoepune.com/pdf/scanned-notice.pdf"
+    scanned = [Unit("page", 1, status="needs_ocr", method="empty")]
+
+    def upsert(data: bytes):
+        with session_scope() as s:
+            src = s.scalar(select(Source).where(Source.url == url))
+            if src is None:
+                src = Source(url=url, domain="www.pccoepune.com", status="parsed")
+                s.add(src)
+                s.flush()
+            parsed = ParsedDocument(title="Scanned notice", file_format="pdf", units=[Unit("page", 1, status="needs_ocr", method="empty")],
+                                    expected_units=1, extraction_method="test")
+            return pipeline.upsert_document(s, src, parsed, data=data, fmt="pdf", storage_path=None, rendered_path=None).id
+
+    doc_id = upsert(b"%PDF-original-bytes")
+    with session_scope() as s:  # simulate the OCR job's result
+        u = s.scalar(select(DocumentUnit).where(DocumentUnit.document_id == doc_id))
+        u.text, u.status, u.extraction_method, u.blocks = "Semester VII exams begin 12 May", "extracted", "ocr", [{"kind": "text", "text": "Semester VII exams begin 12 May"}]
+    upsert(b"%PDF-original-bytes")  # reprocess with identical bytes
+    with session_scope() as s:
+        u = s.scalar(select(DocumentUnit).where(DocumentUnit.document_id == doc_id))
+        assert u.status == "extracted" and "Semester VII" in u.text
+    upsert(b"%PDF-changed-bytes")  # the file changed: the page must be OCR'd again
+    with session_scope() as s:
+        assert s.scalar(select(DocumentUnit.status).where(DocumentUnit.document_id == doc_id)) == "needs_ocr"
+    assert scanned
