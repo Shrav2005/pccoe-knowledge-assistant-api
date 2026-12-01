@@ -1,12 +1,22 @@
+# secrets
 .env
 backend/.env
-.venv/
-node_modules/
-dist/
+*.pem
+# local data (database volumes live in Docker; never commit crawled data or models)
+data/
 backend/data/
+backups/
+# python
+.venv/
 __pycache__/
 *.pyc
-*.tsbuildinfo
 .pytest_cache/
+# node
+node_modules/
+dist/
+*.tsbuildinfo
+# misc
 *.log
+test-results/
+playwright-report/
 backend/tests/test_knowledge.py

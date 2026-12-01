@@ -1,68 +1,49 @@
 export type User = { id: number; username: string; is_admin: boolean };
-
 export type Citation = {
-  ref: number;
-  title: string;
-  url: string;
-  kind: string;
-  page?: number | null;
-  snippet?: string;
+  ref: number; title: string; url: string; source_url?: string; format?: string; page?: number | null;
+  location?: string | null; section?: string | null; heading?: string | null; snippet?: string; chunk_id?: number;
 };
-
 export type Message = {
-  role: 'user' | 'assistant';
-  content: string;
-  citations: Citation[];
-  meta?: Record<string, unknown>;
-  created_at?: string;
-  pending?: boolean;
-  failed?: boolean;
+  role: 'user' | 'assistant'; content: string; citations: Citation[]; meta?: Record<string, any>;
+  pending?: boolean; failed?: boolean; created_at?: string;
 };
-
 export type ConversationSummary = { id: string; title: string; created_at: string; updated_at: string };
-
-export type Source = {
-  id: number;
-  title: string;
-  url: string;
-  kind: string;
-  fetched_at: string;
-  pages: number;
-  extraction_quality: string;
-  category: string;
-  department: string;
-  year: string;
-  origin: string;
-  chunks: number;
-};
+export type Me = { user: User | null; registration_open: boolean; college: string; college_full_name: string };
 
 export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
+  constructor(message: string, public status: number) { super(message); }
 }
 
-export async function api<T = any>(path: string, options: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
-  const init: RequestInit = { method: options.method ?? (options.body || options.form ? 'POST' : 'GET'), credentials: 'include' };
-  if (options.form) {
-    init.body = options.form;
-  } else if (options.body !== undefined) {
-    init.headers = { 'Content-Type': 'application/json' };
-    init.body = JSON.stringify(options.body);
-  }
-  let response: Response;
+type Options = { method?: string; body?: unknown; form?: FormData; signal?: AbortSignal; timeoutMs?: number };
+
+export async function api<T = any>(path: string, opts: Options = {}): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort('timeout'), opts.timeoutMs ?? 30000);
+  opts.signal?.addEventListener('abort', () => controller.abort('cancelled'));
+  const init: RequestInit = { method: opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET'), credentials: 'include', signal: controller.signal };
+  if (opts.form) init.body = opts.form;
+  else if (opts.body !== undefined) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(opts.body); }
+  let res: Response;
   try {
-    response = await fetch('/api' + path, init);
+    res = await fetch('/api' + path, init);
   } catch {
+    const reason = controller.signal.reason;
+    if (reason === 'cancelled') throw new ApiError('Cancelled.', 499);
+    if (reason === 'timeout') throw new ApiError('The server took too long to respond. Please try again.', 408);
     throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+  } finally {
+    clearTimeout(timeout);
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
     let detail = (data as any)?.detail;
     if (Array.isArray(detail)) detail = detail.map((d: any) => d.msg).join('; ');
-    throw new ApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`, response.status);
+    throw new ApiError(typeof detail === 'string' ? detail : `Request failed (${res.status})`, res.status);
   }
   return data as T;
+}
+
+export function fmtMs(ms?: number) {
+  if (ms === undefined || ms === null) return '';
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }

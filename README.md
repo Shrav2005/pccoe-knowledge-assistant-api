@@ -1,69 +1,78 @@
-# AI College Knowledge Assistant
+# PCCOE AI Knowledge Assistant
 
-A retrieval-augmented chatbot that answers student questions about a college (configured for **PCCOE, Pune**) using only its official website and documents, and links every answer to the page or PDF page it came from.
+An AI assistant that answers questions about **Pimpri Chinchwad College of Engineering (PCCOE), Pune** using only the college's
+official websites and documents — and cites the exact page, PDF page or slide every answer comes from.
 
-- **Hybrid retrieval**: SQLite FTS5 (BM25) + dense vectors (Gemini embeddings), fused with the six-term ranker `R = 0.38D + 0.26C + 0.14L + 0.10T + 0.10F + 0.02P` and metadata adjustments (topic, department, academic year).
-- **Query understanding**: rule-based extraction (topic, fee sub-type, department, programme, year, follow-ups, typos, Hindi/Marathi/Hinglish terms) plus an optional Gemini planner that proposes up to 3 search queries (retrieval hints only).
-- **Answering**: confidence gate (τ = 0.50, term coverage ≥ 0.6/0.75) → Gemini composes a cited answer from passages, in the user's language. If no model is reachable it falls back to cited extractive excerpts; if evidence is weak it abstains instead of guessing.
-- **Live official-source refresh**: when the index lacks evidence, up to 4 relevant official URLs are fetched (robots.txt, SSRF and size checks), indexed, and retrieval is repeated.
-- **Ingestion**: domain-scoped crawler with a persistent priority queue, sitemap discovery, robots.txt, manual redirect validation, HTML (tables kept), PDF (per-page, for `#page=` citations), DOCX, PPTX, XLSX, CSV/TXT; incremental sync by chunk hash; scheduled recrawl (default 24 h).
-- **Accounts**: registration/login, PBKDF2-SHA256 (600k iterations), HS256 JWT in an HTTP-only cookie, login throttling, private per-user conversations.
+It crawls `*.pccoepune.com` (respecting robots.txt), reads web pages, PDFs (with OCR for scanned pages), Word, Excel, PowerPoint,
+CSV, RTF and images, indexes everything in PostgreSQL + pgvector, and answers with a hybrid retrieval pipeline and Gemini.
+When it cannot verify something, it says so and explains why (not crawled yet, awaiting OCR, blocked by robots.txt, …).
 
-## Run locally (Windows)
+> Independent student project. Not an official PCCOE service; confirm important decisions with the college office.
 
-```powershell
-copy backend\.env.example backend\.env   # then put your GEMINI_API_KEY in backend\.env
-.\start.ps1                               # creates .venv, builds the UI, serves http://127.0.0.1:8000
-```
-
-Register an account named in `ADMIN_USERS` (default `admin`) to get the **Sync now** and **Upload** buttons on the *Sources & coverage* page. Without a Gemini key the app still works using lexical retrieval and extractive answers.
-
-Development mode (hot reload): `cd backend; ..\.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000` and in another terminal `cd frontend; npm run dev` (Vite proxies `/api` to port 8000).
-
-## Tests
+## Quick start (Windows, Docker Desktop)
 
 ```powershell
-cd backend; ..\.venv\Scripts\python -m pip install -r requirements-dev.txt; ..\.venv\Scripts\python -m pytest
-cd frontend; npm test
+git clone https://github.com/Shrav2005/pccoe-knowledge-assistant.git
+cd pccoe-knowledge-assistant
+.\scripts\setup.ps1        # checks Docker, creates .env with random secrets, builds and starts everything
 ```
 
-## Deploy
+Open **http://127.0.0.1:8800**, register the username `admin` (listed in `ADMIN_USERS`), open **Admin dashboard → Jobs** and
+click **Start incremental sync** to crawl the PCCOE sites. Answers improve as pages are indexed; the dashboard shows live progress.
 
-The repository builds a single Docker image (frontend + API). `backend/seed/index.db` holds a knowledge-only snapshot (no users or chats), imported on first boot so a fresh deployment can answer immediately. The scheduler then keeps it fresh.
-
-**Render (recommended):** New → Blueprint → select this repository. Set `GEMINI_API_KEY` and `ADMIN_USERS` when prompted. `render.yaml` uses the Starter plan with a 2 GB disk so accounts, chats and the index persist across deploys. On the free plan, remove the `disk:` block: the index is re-seeded on each restart, but accounts and chats are lost.
-
-**Any Docker host:**
-
-```bash
-docker build -t college-assistant .
-docker run -p 10000:10000 -v assistant-data:/app/data -e GEMINI_API_KEY=... -e ADMIN_USERS=admin -e JWT_SECRET=$(openssl rand -hex 32) college-assistant
-```
-
-Behind HTTPS, set `COOKIE_SECURE=true`. To refresh the seed snapshot after a crawl: `python -c "from app import db; db.export_seed('seed/index.db')"` (run from `backend/`).
-
-## API
-
-| Method & path | Purpose |
+| Command | What it does |
 |---|---|
-| `GET /api/health`, `GET /api/stats` | Liveness, index and usage counts |
-| `POST /api/auth/register`, `/login`, `/logout`, `GET /api/auth/me` | Accounts (cookie session) |
-| `POST /api/chat` `{message, conversation_id?}` | Ask; stores the turn in the user's conversation |
-| `GET/PATCH/DELETE /api/conversations[/{id}]` | List, restore, rename, delete own conversations |
-| `POST /api/query` | One-off question without history |
-| `GET /api/sources`, `/api/coverage` | Indexed sources, coverage by topic/host/queue |
-| `GET /api/scraper/status`, `/api/scraper/history` | Live crawl progress and past runs |
-| `POST /api/scraper/sync`, `/api/scraper/stop`, `/api/ingest` | Admin only (ADMIN_USERS or `X-Admin-Token`) |
+| `.\scripts\start.ps1` | Start / restart all services (never creates duplicates) |
+| `.\scripts\stop.ps1` | Stop services (data is kept) |
+| `.\scripts\backup.ps1` | Database dump + document archive into `backups\` |
+| `.\scripts\restore.ps1 -DbDump backups\x.dump [-StorageArchive backups\y.tgz]` | Restore (asks for confirmation) |
+| `.\scripts\dev.ps1` | Development mode: DB/Redis in Docker, API + worker + Vite with hot reload |
+| `docker compose logs -f worker` | Watch crawling / OCR / embedding |
 
-## Configuration
+Requirements: Docker Desktop with **≥ 6 GB** assigned to its VM (the stack is capped at ≈ 4.5 GB: worker 2 GB, API 1.2 GB,
+PostgreSQL 1 GB, Redis 320 MB). A Gemini API key is optional — without it answers are verbatim cited excerpts.
 
-All settings are environment variables; see `backend/.env.example`. Notable: `GEMINI_MODEL` (tried first, then a fallback chain), `ALLOWED_DOMAINS`, `SEED_URLS`, `MAX_CRAWL_PAGES`, `CRAWL_INTERVAL_HOURS` (0 disables), `CONFIDENCE_THRESHOLD`, `ALLOW_REGISTRATION`.
+## Architecture
 
-## Known limits
+```
+React + TypeScript + Tailwind (Vite)  ──►  FastAPI (api container)  ──►  PostgreSQL 17 + pgvector (source of truth)
+                                              │   ▲                         ▲
+                                              ▼   │                         │
+                                      Redis (optional cache)        Worker container (jobs)
+                                                                   crawl · parse · OCR · chunk · embed · evaluate
+```
 
-- The Gemini **free tier allows ~1,000 embedding requests/day**. Vectors are backfilled hourly as quota allows; until then retrieval runs lexical-only (scores are rescaled so the gate still applies).
-- OCR for scanned PDFs is **not** implemented; such PDFs are flagged "low text quality".
-- Coverage is bounded by the crawl cap, robots.txt and host availability; check *Sources & coverage*.
-- The taxonomy, department aliases and multilingual word list are written for PCCOE and need adapting for another college.
-- Ranking weights and thresholds are hand-set, not tuned on labelled data. No formal security audit has been done.
-- The assistant is an information aid, not an official authority.
+* **Crawler** – persistent, resumable queue in PostgreSQL (`sources`), sitemap + link + JS-handler + iframe discovery, canonical
+  and checksum de-duplication, robots.txt, per-host rate limiting, SSRF checks, conditional requests for incremental sync,
+  headless Chromium (Playwright) for thin/JavaScript pages. Every URL has a state:
+  `discovered → pending → fetching → parsed → indexed` or `failed` / `excluded` with the exact reason.
+* **Extraction** – HTML (headings, lists, tables with headers; menus/footers and site-wide boilerplate removed), PDF via PyMuPDF
+  (every page kept with its number, headings, ruled tables), DOCX, PPTX (slides, tables, speaker notes), XLSX/XLS (sheet + cell
+  range), CSV, TXT/MD, RTF, XML, legacy DOC/PPT/ODF via LibreOffice, PNG/JPG/WEBP and scanned pages via RapidOCR with confidence.
+  Per-document page accounting: expected / extracted / missing / failed / OCR pages.
+* **Knowledge base** – Source → Document → Page/Slide/Sheet → Chunk (parent/child) → Embedding, plus departments, programmes,
+  verified HOD/role records with evidence, and entity tags (departments, semesters, academic years) on every chunk.
+* **Retrieval** – PostgreSQL full-text (English + exact tokens) + phrase + exact-code matching + pgvector HNSW, fused with
+  reciprocal rank fusion, entity-aware filters (a Mechanical question never returns Computer-only evidence), local cross-encoder
+  reranking, evidence gate, surrounding-passage context.
+* **Answers** – Gemini (model fallback chain) composes from numbered passages only; citations are validated (unknown markers
+  removed, numbers checked against the cited passage). Verified HOD answers come straight from the role records, ranked by
+  source authority (Academic Council > department page > event report). Clarifying questions for genuinely ambiguous input.
+* **Models** – embeddings `BAAI/bge-small-en-v1.5` and reranker `ms-marco-MiniLM-L-6-v2` run locally (open source, no quota).
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/OPERATIONS.md](docs/OPERATIONS.md) (backup, updates, troubleshooting).
+
+## Tests and evaluation
+
+```powershell
+cd backend; ..\.venv\Scripts\python -m pytest        # isolated pccoe_test database; never touches live data
+cd frontend; npm test; npm run build
+docker compose exec worker python -m app.evaluation.runner   # PCCOE evaluation set against the live index
+```
+
+## Deployment
+
+The repository is a standard Docker Compose application: any VM with Docker (e.g. a 2 vCPU / 8 GB cloud VM) runs it with
+`docker compose up -d` behind an HTTPS reverse proxy (set `APP_BIND=127.0.0.1`, `COOKIE_SECURE=true`). `render.yaml` describes the
+same topology for Render (web service + background worker + managed PostgreSQL with pgvector + Key Value). See
+[docs/OPERATIONS.md](docs/OPERATIONS.md#deployment).

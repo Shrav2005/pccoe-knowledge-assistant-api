@@ -1,34 +1,48 @@
-# One-click Render Blueprint: New > Blueprint > pick this repository.
+# Render Blueprint: New → Blueprint → select this repository. Fill GEMINI_API_KEY when prompted.
+# Web and worker need >= 2 GB RAM because the embedding/reranking models run locally.
+databases:
+  - name: pccoe-db
+    plan: basic-1gb
+    databaseName: pccoe
+    user: pccoe
+    postgresMajorVersion: "17"
+
 services:
+  - type: keyvalue
+    name: pccoe-cache
+    plan: starter
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru
+
   - type: web
-    name: college-knowledge-assistant
+    name: pccoe-assistant
     runtime: docker
-    plan: starter            # a persistent disk needs a paid plan; see README for the free-plan option
-    healthCheckPath: /api/health
-    disk:
-      name: assistant-data
-      mountPath: /app/data
-      sizeGB: 2
-    envVars:
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: standard
+    healthCheckPath: /api/health/live
+    dockerCommand: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'"
+    envVars: &env
+      - key: DATABASE_URL
+        fromDatabase: { name: pccoe-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: pccoe-cache, property: connectionString }
       - key: GEMINI_API_KEY
-        sync: false            # paste your key in the Render dashboard
-      - key: ADMIN_USERS
-        sync: false            # comma-separated usernames that can sync/upload, e.g. admin
+        sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: ADMIN_TOKEN
-        generateValue: true
+      - key: ADMIN_USERS
+        value: admin
       - key: COOKIE_SECURE
         value: "true"
-      - key: COLLEGE_NAME
-        value: PCCOE
-      - key: COLLEGE_FULL_NAME
-        value: Pimpri Chinchwad College of Engineering, Pune
-      - key: COLLEGE_START_URL
-        value: https://www.pccoepune.com/
-      - key: ALLOWED_DOMAINS
-        value: pccoepune.com
-      - key: MAX_CRAWL_PAGES
-        value: "600"
-      - key: CRAWL_INTERVAL_HOURS
-        value: "24"
+      - key: STORAGE_DIR
+        value: /data/storage
+
+  - type: worker
+    name: pccoe-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: standard
+    dockerCommand: sh -c "alembic upgrade head && python -m app.jobs.worker"
+    envVars: *env

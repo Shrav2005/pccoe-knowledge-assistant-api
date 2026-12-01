@@ -1,0 +1,77 @@
+name: pccoe-assistant
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: app
+  image: pccoe-assistant:latest
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pccoe}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-pccoe}
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_DIR: /data/storage
+  volumes:
+    - storage:/data
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.0-pg17
+    mem_limit: 1g
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pccoe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pccoe}
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "maintenance_work_mem=256MB", "-c", "max_connections=60"]
+    ports: ["127.0.0.1:${DB_PORT:-55432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pccoe} -d ${POSTGRES_DB:-pccoe}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    mem_limit: 320m
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", "300", "1"]
+    ports: ["127.0.0.1:${REDIS_PORT:-56379}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    mem_limit: 1200m
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --workers 1 --timeout-graceful-shutdown 20"]
+    ports: ["${APP_BIND:-127.0.0.1}:${APP_PORT:-8800}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health/live',timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+
+  worker:
+    <<: *app
+    mem_limit: 2g
+    cpus: 3          # leave CPU headroom for interactive answering in the api container
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pccoe}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-pccoe}
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /data/storage
+      MODEL_THREADS: "2"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.jobs.worker"]
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:

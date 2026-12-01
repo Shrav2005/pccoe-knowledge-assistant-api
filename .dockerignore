@@ -3,8 +3,11 @@
 **/node_modules
 **/dist
 **/__pycache__
-*.pyc
+**/*.pyc
+data
 backend/data
-backend/.env
+backups
 .env
+backend/.env
 **/*.log
+**/.pytest_cache
