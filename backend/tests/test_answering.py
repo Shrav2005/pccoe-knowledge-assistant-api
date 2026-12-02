@@ -193,3 +193,26 @@ def test_person_contact_is_found_despite_spacing_and_distractors(corpus, model):
     assert top and top[0]["url"].endswith("equal-opportunity-cell1.php")
     assert all("contact-us" not in t["url"] for t in top)  # generic contact page is not used as evidence for a named person
     assert res["meta"]["route"] == "rag" and "9423773796" in res["answer"]
+
+
+def test_college_wide_table_is_not_hidden_by_department_filter(corpus, model):
+    """A cut-off table listing every branch is tagged with many departments; a 'cs' question must still reach it."""
+    from tests.test_retrieval_api import ingest
+    from app.ingestion.types import Block, Unit
+
+    branches = ["MECH", "E&TC", "Computer", "IT", "Civil"]
+    rows = [["Branch", ""] + [x for b in branches for x in (b, "", "")],
+            ["Category", ""] + ["Round-1", "Round-2", "Round-3"] * len(branches),
+            ["OPEN", "GOPENS"] + [f"{3584 + 100 * i + r} (98.9)" for i in range(5) for r in range(3)]]
+    ingest("https://www.pccoepune.com/pdf/cutoff/FY-Btech-CutOff-2025-26.pdf", "FY B.Tech Cutoff A.Y.2025-26",
+           [Unit("page", 1, blocks=[Block("text", "First Year B.Tech Cut Off Cap Round I to IV for Academic Year 2025-26"),
+                                    Block("table", rows=rows, header=True)])], fmt="pdf")
+    model["plan"] = plan_json("category wise cutoff for Computer Engineering",
+                              [("What is the category-wise cutoff for Computer Engineering?",
+                                [("Computer Engineering category wise cutoff CAP round", "semantic")])], answer_type="table")
+    model["plan"]["entities"]["departments"] = ["Computer Engineering"]
+    model["answer"] = "Computer, OPEN GOPENS Round-1: 3784 (98.9) [1]."
+    res = service.answer("can you give me category wise cutoff for cs")
+    urls_ = [t["url"] for t in res["trace"]["retrieval"]["groups"][0]["top"]]
+    assert any("cutoff" in u.lower() for u in urls_), urls_
+    assert res["meta"]["route"] == "rag"

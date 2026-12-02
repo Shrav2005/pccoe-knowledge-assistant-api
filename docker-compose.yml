@@ -71,6 +71,27 @@ services:
       MODEL_THREADS: "3"
     command: ["sh", "-c", "alembic upgrade head && python -m app.jobs.worker"]
 
+  # ---- public HTTPS URL that never changes (pick ONE; see docs/OPERATIONS.md#permanent-public-url) ----
+  # Cloudflare named tunnel: `docker compose --profile cloudflare up -d` (needs CLOUDFLARE_TUNNEL_TOKEN; hostname set in Cloudflare)
+  tunnel-cloudflare:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [api]
+
+  # ngrok static domain (free, one per account): `docker compose --profile ngrok up -d` (needs NGROK_AUTHTOKEN + NGROK_DOMAIN)
+  tunnel-ngrok:
+    image: ngrok/ngrok:3.19.1-alpine
+    profiles: ["ngrok"]
+    restart: unless-stopped
+    command: ["http", "--url=${NGROK_DOMAIN:-}", "api:8000"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    depends_on: [api]
+
 volumes:
   pgdata:
   redisdata:

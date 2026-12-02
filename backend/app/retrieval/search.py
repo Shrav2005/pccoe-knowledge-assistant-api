@@ -73,7 +73,9 @@ def _filters(a: QueryAnalysis) -> tuple[str, dict]:
     clauses, params = ["c.level = 'child'"], {}
     if a.departments:
         # exclude chunks that belong only to other departments; untagged/college-wide chunks stay eligible
-        clauses.append("(cardinality(c.departments) = 0 OR c.departments && CAST(:depts AS varchar[]))")
+        # chunks naming 3+ departments are college-wide (cut-off tables, intake lists, fee structures): never filtered out
+        clauses.append("(cardinality(c.departments) = 0 OR cardinality(c.departments) >= 3 "
+                       "OR c.departments && CAST(:depts AS varchar[]))")
         params["depts"] = a.departments
     return " AND ".join(clauses), params
 

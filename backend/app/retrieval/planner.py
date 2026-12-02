@@ -139,10 +139,27 @@ def _llm_plan(question: str, history: list[str], corrections: dict) -> dict:
         hit = _cache.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
-    data = llm.generate_json(
-        PROMPT.format(college_full=settings.college_full_name, question=question, corrections=json.dumps(corrections) or "{}",
-                      history="\n".join(f"- {h}" for h in history[-3:]) or "- (none)", answer_types=" | ".join(ANSWER_TYPES)),
-        models=settings.gemini_planner_models, temperature=0.0, max_tokens=1200, deadline_s=12)
+    prompt = PROMPT.format(college_full=settings.college_full_name, question=question, corrections=json.dumps(corrections) or "{}",
+                           history="\n".join(f"- {h}" for h in history[-3:]) or "- (none)", answer_types=" | ".join(ANSWER_TYPES))
+    # A truncated / malformed plan is retried on the next planner model (with more room) before falling back to keyword
+    # queries, so the first attempt at a question gets the same quality as a repeat.
+    chain = list(settings.gemini_planner_models)
+    t_end = time.monotonic() + 16
+    data, last = None, None
+    for i in range(len(chain)):
+        remaining = t_end - time.monotonic()
+        if remaining < 2:
+            break
+        try:
+            data = llm.generate_json(prompt, models=chain[i:], temperature=0.0, max_tokens=2048, deadline_s=remaining)
+            break
+        except llm.LLMUnavailable as exc:
+            last = exc
+            if exc.kind not in ("invalid_json", "empty", "blocked"):
+                raise  # the chain already tried every model for transport errors
+            LOG.info("planner: %s on %s, retrying next model", exc.kind, chain[i])
+    if data is None:
+        raise last or llm.LLMUnavailable("planner unavailable", "unavailable")
     with _cache_lock:
         if len(_cache) > 1000:
             _cache.clear()

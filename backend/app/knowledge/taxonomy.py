@@ -16,7 +16,7 @@ DEPARTMENTS: dict[str, tuple[str, list[str], list[str]]] = {
     "Civil Engineering (Regional Language)": ("civil-regional", [r"civil (engineering )?\(?regional", r"\bcivilregional\b", r"regional language civil"], []),
     "Mechanical Engineering": ("mechanical", [r"\bmech(anical)?\b"], ["mechanical.pccoepune.com"]),
     "Civil Engineering": ("civil", [r"\bcivil\b"], ["civil.pccoepune.com"]),
-    "Computer Engineering": ("computer", [r"\bcomputer (engg|engineering|dept|department|branch)\b", r"\bcomps?\b", r"\bcomp (dept|department|engg|branch|hod|syllabus)\b", r"\bdepartment of computer\b", r"\bcomputer\b"], ["computer.pccoepune.com"]),
+    "Computer Engineering": ("computer", [r"\bcomputer (engg|engineering|dept|department|branch)\b", r"\bcomps?\b", r"\bcs\b", r"\bcomp (dept|department|engg|branch|hod|syllabus)\b", r"\bdepartment of computer\b", r"\bcomputer\b"], ["computer.pccoepune.com"]),
     "Applied Sciences & Humanities (First Year)": ("fe", [r"\bas\s*&\s*h\b", r"applied sciences?", r"\bfirst year (engineering|dept|department)\b", r"\bfe department\b"], ["fe.pccoepune.com"]),
     "Master of Computer Applications (MCA)": ("mca", [r"\bmca\b", r"master of computer applications?"], ["mca.pccoepune.com"]),
     "B.Voc": ("bvoc", [r"\bb\.?\s?voc\b"], []),

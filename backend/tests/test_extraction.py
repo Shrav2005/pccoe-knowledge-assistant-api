@@ -196,3 +196,25 @@ def test_new_question_is_not_treated_as_followup():
     assert a.is_followup and a.departments == ["Information Technology"] and "hod" in a.topics
     a = q.analyze("his email?", hist)
     assert a.is_followup and a.departments == ["Computer Engineering"]
+
+
+def test_wide_table_keeps_column_meaning():
+    """A 2-row merged header (branch -> rounds) with many columns: every value keeps its branch, round and category."""
+    branches = ["MECH", "E&TC", "Computer", "IT"]
+    head1 = ["Branch", ""] + [x for b in branches for x in (b, "", "")]
+    head2 = ["Category", ""] + ["Round-1", "Round-2", "Round-3"] * len(branches)
+    rows = [head1, head2,
+            ["OPEN", "GOPENS"] + [f"{1000 * (i + 1) + r} (9{i}.5)" for i in range(4) for r in range(3)],
+            ["", "LOPENS"] + [f"{5000 + 10 * i + r} (88.1)" for i in range(4) for r in range(3)],
+            ["TFWS", ""] + [f"{200 + r} (99.1)" if i == 2 else "_" for i in range(4) for r in range(3)]]
+    chunks = chunk_units([Unit("page", 1, blocks=[Block("heading", "FY B.Tech Cut Off 2025-26", level=1),
+                                                  Block("table", rows=rows, header=True)])])
+    comp = next(c.content for c in chunks if c.level == "child" and "Computer:" in c.content.split("\n")[0])
+    assert "OPEN / GOPENS — Computer — Round-1: 3000 (92.5); Round-2: 3001 (92.5)" in comp
+    assert "OPEN / LOPENS — Computer — Round-1: 5020 (88.1)" in comp  # row label carried down the merged cell
+    assert "TFWS — Computer — Round-1: 200 (99.1)" in comp  # a new parent label does not inherit the old sub-label
+    assert "MECH" not in comp  # one piece per branch
+
+
+def test_cs_abbreviation_maps_to_computer_engineering():
+    assert tx.find_departments("category wise cutoff for cs") == ["Computer Engineering"]

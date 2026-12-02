@@ -21,3 +21,4 @@ test-results/
 playwright-report/
 backend/tests/test_knowledge.py
 backend/seed/
+backend/.pytest_storage/

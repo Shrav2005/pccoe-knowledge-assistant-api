@@ -95,6 +95,22 @@ proxy calls an external OCI host, while `/api/*` is exposed through the top-leve
 does `CREATE EXTENSION vector`) and a Key Value (Redis) instance. The web and worker services each need ≥ 2 GB RAM (local models).
 Note: Render's worker disk is ephemeral; original documents are re-downloaded on the next sync if lost (the index lives in PostgreSQL).
 
+## Permanent public URL
+
+A `trycloudflare.com` quick tunnel gets a **new random URL every time it restarts**. For a link that never changes, use one of:
+
+**ngrok static domain (free, no domain needed)**
+1. Sign up at ngrok.com → *Your Authtoken* (copy it) → *Domains* → claim the free static domain (e.g. `pccoe-assistant.ngrok-free.app`).
+2. In `.env`: `NGROK_AUTHTOKEN=...`, `NGROK_DOMAIN=pccoe-assistant.ngrok-free.app`, `COOKIE_SECURE=true`.
+3. `docker compose --profile ngrok up -d` → the site is at `https://<NGROK_DOMAIN>` permanently (survives restarts and reboots).
+
+**Cloudflare named tunnel (your own domain on Cloudflare)**
+1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → *Create tunnel* (cloudflared) → copy the token.
+2. Add a public hostname (e.g. `assistant.example.com`) → service `http://api:8000`.
+3. In `.env`: `CLOUDFLARE_TUNNEL_TOKEN=...`, `COOKIE_SECURE=true`; then `docker compose --profile cloudflare up -d`.
+
+Afterwards remove the old quick tunnel: `docker rm -f pccoe-quick-tunnel`.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
