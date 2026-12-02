@@ -24,7 +24,7 @@ def _ocr_blocks(text_: str) -> list[Block]:
 
 
 def _ocr_unit(data: bytes, fmt: str, unit_number: int) -> tuple[str, float | None]:
-    png = render_page_png(data, unit_number) if fmt == "pdf" else data
+    png = render_page_png(data, unit_number, dpi=150) if fmt == "pdf" else data
     return ocr.ocr_image(png)
 
 

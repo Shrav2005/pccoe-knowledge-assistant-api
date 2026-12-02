@@ -21,7 +21,8 @@ def _get():
 
         # cap ONNX threads: the default (-1 = every core) oversubscribes the CPU shared with embedding and crawling
         engine = _local.engine = RapidOCR(params={"EngineConfig.onnxruntime.intra_op_num_threads": 2,
-                                                  "EngineConfig.onnxruntime.inter_op_num_threads": 1, "Global.log_level": "warning"})
+                                                  "EngineConfig.onnxruntime.inter_op_num_threads": 1, "Global.log_level": "warning",
+                                                  "Global.use_cls": False, "Global.max_side_len": 2000})  # upright official scans: skip the angle classifier
     return engine
 
 
