@@ -95,7 +95,8 @@ def extractive(a: QueryAnalysis, evidence: list[Hit]) -> str:
 def diagnose_missing(a: QueryAnalysis) -> str:
     """Distinguish not discovered / not fetched / failed / awaiting OCR / not retrieved, using the source inventory."""
     generic = {"department", "college", "pccoe", "syllabus", "exam", "exams", "examination", "examinations", "fee", "fees", "notice",
-               "notices", "timetable", "schedule", "semester", "begin", "start", "when", "give", "details", "information", "list"}
+               "notices", "timetable", "schedule", "semester", "begin", "start", "when", "give", "details", "information", "list",
+               "student", "students", "structure", "what", "which", "how", "pune", "engineering"}
     specific = sorted({t for t in a.core_terms if t not in generic and len(t) > 2}, key=len, reverse=True)[:3]
     terms = specific or [t for t in a.core_terms if len(t) > 2][:2]
     if a.semesters:  # "Semester VII" appears in file names as Sem-VII / Sem 7 / SemVII

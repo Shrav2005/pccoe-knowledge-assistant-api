@@ -202,7 +202,7 @@ EXPANSIONS = {
     "syllabus": "syllabus curriculum course structure scheme", "hod": "head of department HOD", "faculty": "faculty members professors",
     "admissions": "admission process eligibility documents CAP", "exams": "examination schedule rules result",
     "calendar": "academic calendar schedule timetable", "attendance": "attendance requirement percentage", "notices": "notice circular",
-    "scholarship": "scholarship freeship government schemes", "contact": "contact phone email address", "rules": "rules regulations policy",
+    "scholarship": "scholarship freeship government schemes", "contact": "contact phone email address location railway station directions", "rules": "rules regulations policy",
     "clubs": "student clubs activities", "programs": "programmes offered departments courses",
 }
 

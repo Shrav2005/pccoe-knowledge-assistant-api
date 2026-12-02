@@ -124,7 +124,7 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
     if a.clarification:
         return _finish(_result(a.clarification, route="clarify", grounded=False), a, timings, t0, user_id)
 
-    if a.primary_topic == "hod" and ("hod" in a.own_topics or not a.own_topics) and a.departments and not a.is_comparison:
+    if a.primary_topic == "hod" and set(a.own_topics) <= {"hod", "faculty"} and a.departments and not a.is_comparison:  # "HOD email" -> full search
         res = role_answer(a)
         if res:
             if a.language != "en" and llm.enabled():

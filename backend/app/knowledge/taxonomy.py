@@ -47,7 +47,7 @@ TOPICS: dict[str, list[str]] = {
     "events": [r"\bevents?\b", r"\bfest\b", r"\bcompetitions?\b", r"\bhackathon\b", r"\bworkshops?\b", r"\bseminars?\b"],
     "clubs": [r"\bclubs?\b", r"\bchapters?\b", r"\bsociet(y|ies)\b", r"\bextracurricular\b", r"\bcultural\b", r"\bsports?\b"],
     "scholarship": [r"\bscholarships?\b", r"\bfreeship\b", r"\bebc\b", r"\bmahadbt\b", r"\bfinancial (aid|assistance)\b", r"शिष्यवृत्ती", r"छात्रवृत्ति"],
-    "contact": [r"\bcontact\b", r"\bphone\b", r"\be-?mail\b", r"\baddress\b", r"\blocation\b", r"\bmobile\b", r"संपर्क"],
+    "contact": [r"\bhow to reach\b", r"\bdirections?\b", r"\bwhere is\b", r"\bcontact\b", r"\bphone\b", r"\be-?mail\b", r"\baddress\b", r"\blocation\b", r"\bmobile\b", r"संपर्क"],
     "transport": [r"\btransport\b", r"\bbus(es)?\b", r"\bhow to reach\b"],
     "attendance": [r"\battendance\b", r"\bdetention\b", r"\bdefaulter\b", r"उपस्थिती"],
     "rules": [r"\brules?\b", r"\bregulations?\b", r"\bpolic(y|ies)\b", r"\bdress code\b", r"\banti[- ]?ragging\b", r"\bcode of conduct\b", r"\bclause\b", r"नियम"],
