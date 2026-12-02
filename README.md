@@ -75,7 +75,5 @@ docker compose exec worker python -m app.evaluation.runner   # PCCOE evaluation 
 
 The repository is a standard Docker Compose application: any VM with Docker (e.g. a 2 vCPU / 8 GB cloud VM) runs it with
 `docker compose up -d` behind an HTTPS reverse proxy (set `APP_BIND=127.0.0.1`, `COOKIE_SECURE=true`). `render.yaml` describes the
-same topology for Render (web service + background worker + managed PostgreSQL with pgvector + Key Value), using a configured
-S3-compatible bucket for original document files shared by the API and worker. Configure the `S3_*` environment variables in
-Render before deploying. See
+same topology for Render (web service + background worker + managed PostgreSQL with pgvector + Key Value). See
 [docs/OPERATIONS.md](docs/OPERATIONS.md#deployment).

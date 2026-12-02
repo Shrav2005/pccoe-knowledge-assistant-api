@@ -1,7 +1,6 @@
 """Database-backed tests: indexing, incremental updates, FTS, pgvector, hybrid + entity-aware retrieval, deep PDF pages,
 citations, answer service, Redis cache + fallback, jobs and the HTTP API."""
 import uuid
-from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
@@ -141,32 +140,6 @@ def test_table_chunks_preserve_headers_and_followup_plan(corpus):
             "WHERE d.title='Programme-wise Seat Matrix 2026-27' AND c.meta->>'table'='true' LIMIT 1"
         )).first()
     assert row and "Sanctioned Intake" in row.meta["table_headers"]
-
-
-def test_s3_storage_round_trip_uses_configured_prefix(monkeypatch, tmp_path):
-    class FakeObjectStorage:
-        objects = {}
-
-        def put_object(self, *, Bucket, Key, Body):
-            self.objects[(Bucket, Key)] = Body
-
-        def get_object(self, *, Bucket, Key):
-            return {"Body": BytesIO(self.objects[(Bucket, Key)])}
-
-    client = FakeObjectStorage()
-    monkeypatch.setattr(pipeline, "_object_storage_client", lambda: client)
-    monkeypatch.setattr(pipeline.settings, "storage_backend", "s3")
-    monkeypatch.setattr(pipeline.settings, "s3_bucket", "test-bucket")
-    monkeypatch.setattr(pipeline.settings, "s3_prefix", "test-prefix")
-    monkeypatch.setattr(pipeline.settings, "storage_dir", tmp_path)
-    source = Source(id=42, domain="www.pccoepune.com")
-
-    stored_path = pipeline.store_file(source, b"durable original", "pdf")
-
-    assert stored_path == "www.pccoepune.com/42/original.pdf"
-    assert client.objects[("test-bucket", "test-prefix/www.pccoepune.com/42/original.pdf")] == b"durable original"
-    assert pipeline.read_file(stored_path) == b"durable original"
-    assert not list(tmp_path.rglob("*"))
 
 
 # ---------------------------------------------------------------- answers & citations

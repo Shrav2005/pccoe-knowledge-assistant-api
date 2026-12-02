@@ -7,8 +7,7 @@ import logging
 import re
 import threading
 from dataclasses import asdict
-from functools import lru_cache
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from sqlalchemy import delete, func, select, text, update
@@ -61,49 +60,16 @@ def department_id(s: Session, name: str | None) -> int | None:
 
 # ---------------------------------------------------------------- storage
 
-@lru_cache(maxsize=1)
-def _object_storage_client():
-    if not settings.s3_bucket:
-        raise RuntimeError("S3_BUCKET is required when STORAGE_BACKEND=s3.")
-    try:
-        import boto3
-    except ImportError as exc:
-        raise RuntimeError("S3 storage requires boto3; install backend requirements.") from exc
-    return boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url or None,
-        region_name=settings.s3_region or None,
-        aws_access_key_id=settings.s3_access_key_id or None,
-        aws_secret_access_key=settings.s3_secret_access_key or None,
-    )
-
-
-def _object_key(rel: str) -> str:
-    parts = [settings.s3_prefix.strip("/"), rel.replace("\\", "/").strip("/")]
-    return str(PurePosixPath(*(part for part in parts if part)))
-
-
 def store_file(source: Source, data: bytes, ext: str, kind: str = "original") -> str:
     host = re.sub(r"[^a-z0-9.\-]", "_", source.domain or "unknown")
-    rel = f"{host}/{source.id}/{kind}.{ext}"
-    if settings.storage_backend == "s3":
-        _object_storage_client().put_object(Bucket=settings.s3_bucket, Key=_object_key(rel), Body=data)
-        return rel
     folder = settings.storage_dir / host / str(source.id)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{kind}.{ext}"
     path.write_bytes(data)
-    return rel
+    return str(path.relative_to(settings.storage_dir))
 
 
 def read_file(rel: str) -> bytes:
-    if settings.storage_backend == "s3":
-        response = _object_storage_client().get_object(Bucket=settings.s3_bucket, Key=_object_key(rel))
-        body = response["Body"]
-        try:
-            return body.read()
-        finally:
-            body.close()
     return (settings.storage_dir / rel).read_bytes()
 
 
