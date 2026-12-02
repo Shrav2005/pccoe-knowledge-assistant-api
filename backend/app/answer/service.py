@@ -62,6 +62,12 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
     # 1. understanding + query generation
     plan = planner.build_plan(question, history)
     timings["planner_ms"] = plan.planner_ms
+    if plan.analysis.is_recency_reply and not plan.academic_years:  # "latest" -> the newest year actually published
+        newest = clarify.newest_year(plan)
+        if newest:
+            plan.academic_years = [newest]
+            for sub in plan.subquestions:  # say the year in the searches too, so that year's documents are found
+                sub.queries.insert(0, planner.QuerySpec(f"{plan.normalized} {newest}", "normalized"))
     trace["plan"] = plan.trace()
     if plan.clarification:
         return _finish(_result(plan.clarification, route="clarify", evidence_status="clarify", language=plan.language),

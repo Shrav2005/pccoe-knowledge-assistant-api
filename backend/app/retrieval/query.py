@@ -39,6 +39,7 @@ class QueryAnalysis:
     academic_years: list[str]
     fee_subtypes: list[str]
     is_followup: bool = False
+    is_recency_reply: bool = False   # "latest" as the answer to a which-year question
     is_comparison: bool = False
     wants_list: bool = False
     sub_questions: list[str] = field(default_factory=list)
@@ -115,6 +116,7 @@ def analyze(question: str, history: list[str]) -> QueryAnalysis:
     elliptical = len(words) <= 8 and (not own_topics or (explicit and len(words) <= 5) or recency_reply)
     if previous and elliptical:
         a.is_followup = True
+        a.is_recency_reply = recency_reply
         a.resolved = f"{previous} — follow-up: {text}"
         prev_probe = previous + " " + " ".join(tx.translate_terms(previous) + tx.correct_typos(previous))
         a.topics = list(dict.fromkeys(own_topics + tx.find_topics(prev_probe)))

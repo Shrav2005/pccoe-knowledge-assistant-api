@@ -175,3 +175,9 @@ def clarification(plan: Plan, ev: Evidence) -> tuple[str, list[str]] | None:
             msg = ASK[dim][lang] + "\n\n" + "\n".join(f"- **{o}**" for o in shown) + "\n\n" + (REPLY_HINT_YEAR if dim == "academic_year" else REPLY_HINT)[lang]
             return msg, opts
     return None
+
+
+def newest_year(plan: Plan) -> str | None:
+    """For a "latest" reply: the most recent academic year among official documents of the kind being discussed."""
+    years = list(_title_options(plan, "academic_year"))
+    return max(years) if years else None

@@ -123,8 +123,13 @@ def fts(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
     year_words = {y[:4] for y in (a.academic_years or [])}  # ranked via chunk metadata (adjust), not required as words
     if len(specific) >= 1:
         lex = [w for t in specific for w in LEXEME.findall(t.lower()) if (len(w) > 1 or w.isdigit()) and w not in year_words]
+        if lex and a.academic_years:
+            # a year was asked for: passages tagged with that year come first, so a common phrase ("academic
+            # calendar") cannot bury that year's documents under hundreds of other years' matches
+            out = _run_fts(s, where + " AND c.academic_years && CAST(:years AS varchar[])",
+                           {**params, "years": list(a.academic_years)}, " & ".join(dict.fromkeys(lex))[:2000], max(2, k // 2))
         if lex:
-            out = _run_fts(s, where, params, " & ".join(dict.fromkeys(lex))[:2000], k)
+            out += [i for i in _run_fts(s, where, params, " & ".join(dict.fromkeys(lex))[:2000], k) if i not in out]
         if len(out) < k and len(dict.fromkeys(lex)) >= 2:
             out += [i for i in _weighted_fts(s, where, params, list(dict.fromkeys(lex)), k) if i not in out]
     expr = _tsquery_terms(specific or terms)
