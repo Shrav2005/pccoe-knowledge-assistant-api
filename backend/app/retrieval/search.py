@@ -135,6 +135,45 @@ def phrase(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
         return []
 
 
+NAME_TITLES = re.compile(r"\b(mr|mrs|ms|dr|prof|professor|sir|madam|shri|smt)\b\.?", re.I)
+
+
+def name_pattern(name: str) -> str | None:
+    """Case/spacing-tolerant regex for a person's name: 'Abhishek Raut' matches 'Mr. Abhishek Raut', 'Mr.AbhishekRaut',
+    'Abhishek S. Raut' and 'Raut Abhishek'. Initials-only first names ('A. B. Patil') match by initial."""
+    parts = [p for p in re.split(r"[\s.]+", NAME_TITLES.sub(" ", name)) if p]
+    parts = [re.sub(r"[^A-Za-z]", "", p) for p in parts]
+    parts = [p for p in parts if p]
+    if not parts or max(len(p) for p in parts) < 3:
+        return None
+    if len(parts) == 1:
+        return rf"\m{parts[0]}"
+    first, last = parts[0], parts[-1]
+    gap = r"[\s.]*(?:[a-z]{1,2}[\s.]+)?"  # optional middle initial
+    fwd = rf"{first}{gap}{last}" if len(first) > 1 else rf"\m{first}[\s.]+(?:[a-z][\s.]+)?{last}"
+    return rf"(?:{fwd}|{last}[\s,.]+{first})"
+
+
+def person(s, name: str, a: QueryAnalysis, k: int) -> list[int]:
+    """Chunks that literally mention the named person (trigram-indexed regex), most specific first."""
+    pat = name_pattern(name)
+    if not pat:
+        return []
+    try:
+        rows = s.execute(text("SELECT c.id FROM chunks c WHERE c.level='child' AND c.content ~* :p "
+                              "ORDER BY length(c.content) LIMIT :k"), {"p": pat, "k": k}).all()
+    except Exception as exc:
+        LOG.warning("person search failed: %s", exc)
+        s.rollback()
+        return []
+    return [r[0] for r in rows]
+
+
+def mentions(hit: "Hit", name: str) -> bool:
+    pat = name_pattern(name)
+    return bool(pat and re.search(pat.replace(r"\m", r"\b"), f"{hit.title} {hit.heading} {hit.content}", re.I))
+
+
 def exact(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
     """Exact tokens that stemming would blur: codes (BTE101), clause numbers (4.2.1), amounts, acronyms, quoted phrases."""
     tokens = re.findall(r'"([^"]{3,80})"', q)

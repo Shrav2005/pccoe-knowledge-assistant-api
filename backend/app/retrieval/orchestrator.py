@@ -116,10 +116,18 @@ def _role_evidence(plan: Plan, departments: list[str]) -> list[Hit]:
     return out
 
 
+def _persons(plan: Plan) -> list[str]:
+    """Named people the user asked about (from the planner's entity extraction)."""
+    names = [p for p in (plan.entities.get("persons") or []) if isinstance(p, str) and search.name_pattern(p)]
+    return list(dict.fromkeys(names))[:3]
+
+
 def _gather(plan: Plan, queries: list[QuerySpec], a) -> tuple[dict[int, float], dict[int, list], list[str]]:
     k = settings.retrieval_candidates
     tasks = []
     vec_budget = MAX_VECTOR_QUERIES
+    for name in _persons(plan):  # entity search: every chunk that literally names the person (case/spacing tolerant)
+        tasks.append(("person", QuerySpec(name, "entity", 0, 1.5), k))
     for q in queries:
         tasks.append(("fts", q, k))
         if q.type in ("exact", "normalized", "semantic", "contextual", "synonym", "backup", "entity") and vec_budget > 0:
@@ -137,7 +145,7 @@ def _gather(plan: Plan, queries: list[QuerySpec], a) -> tuple[dict[int, float], 
         q, strategy, ids, err = f.result()
         if err:
             errors.append(err)
-        w = q.priority * {"fts": 1.0, "vector": 1.0, "phrase": 0.6, "exact": 0.8}.get(strategy, 1.0)
+        w = q.priority * {"fts": 1.0, "vector": 1.0, "phrase": 0.6, "exact": 0.8, "person": 1.0}.get(strategy, 1.0)
         for rank, cid in enumerate(ids, 1):
             fused[cid] = fused.get(cid, 0.0) + w / (RRF_K + rank)
             fb = found_by.setdefault(cid, [])
@@ -150,12 +158,20 @@ def _select(sub_q: str, cand: list[Hit], plan: Plan, a, k: int) -> tuple[list[Hi
     terms = [t for t in re.findall(r"[a-z0-9]+", sub_q.lower()) if len(t) > 2]
     for h in cand:
         h.coverage = search.coverage(h, terms)
+    persons = _persons(plan)
+    if persons:
+        # entity constraint: evidence about a named person must mention that person (like the department filter);
+        # name-matching passages are guaranteed a place in the rerank pool
+        for h in cand:
+            h.meta = {**(h.meta or {}), "mentions_entity": any(search.mentions(h, p) for p in persons)}
+        cand = sorted(cand, key=lambda h: not h.meta["mentions_entity"])
     pool = cand[: settings.rerank_top_k]
     scores = reranker.rerank(sub_q, [f"{h.title}. {h.heading}. {h.content}" for h in pool]) if pool else None
     for i, h in enumerate(pool):
         h.rerank = scores[i] if scores else None
         base = 0.7 * h.rerank + 0.3 * h.rrf if scores else 0.5 * h.rrf + 0.5 * h.coverage
-        h.score = round(base + search.adjust(h, a) + (0.15 if h.meta.get("role_record") else 0.0), 4)
+        entity_adj = (0.2 if h.meta.get("mentions_entity") else -0.6) if persons else 0.0
+        h.score = round(base + search.adjust(h, a) + (0.15 if h.meta.get("role_record") else 0.0) + entity_adj, 4)
     pool.sort(key=lambda h: -h.score)
     out, per_doc = [], {}
     for h in pool:
@@ -164,7 +180,11 @@ def _select(sub_q: str, cand: list[Hit], plan: Plan, a, k: int) -> tuple[list[Hi
             out.append(h)
         if len(out) >= k:
             break
+    if persons:
+        out = [h for h in out if h.meta.get("mentions_entity")] or out[:2]  # keep off-entity passages only as a last resort
     best = max((h.rerank or 0.0) for h in out[:5]) if out else 0.0
+    if persons and not any(h.meta.get("mentions_entity") for h in out):
+        best = 0.0  # the named person never appears: treat as weak evidence
     cov = max((h.coverage for h in out[:5]), default=0.0)
     return out, best, cov
 
@@ -193,7 +213,7 @@ def retrieve(plan: Plan) -> Evidence:
         g.hits, g.best_rerank, g.coverage = _select(sub.question, hits, plan, a, k)
         timings[f"rerank_{i}_ms"] = round((time.perf_counter() - t) * 1000, 1)
         weak = not g.hits or g.best_rerank < 0.3
-        if weak and (plan.backup or plan.departments):
+        if weak and (plan.backup or plan.departments or _persons(plan)):
             # second round: backup queries, and no department filter (the entity may be tagged differently)
             t = time.perf_counter()
             a2 = _analysis_for(plan, [])

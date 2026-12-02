@@ -170,3 +170,26 @@ def test_interrupted_jobs_are_recovered(clean_db):
     assert job.id == jid and queue.control_state(jid) == "running"
     assert queue.recover_stale(minutes=0) >= 1  # worker restart
     assert queue.control_state(jid) == "queued"
+
+
+def test_person_contact_is_found_despite_spacing_and_distractors(corpus, model):
+    from tests.test_retrieval_api import ingest
+    from app.ingestion.types import Block, Unit
+
+    ingest("https://www.pccoepune.com/equal-opportunity-cell1.php", "Equal Opportunity Cell",
+           [Unit("section", 1, blocks=[Block("table", rows=[["Sr. No.", "Member Name", "Department", "Mobile No.", "Email ID."],
+                                                            ["8", "Mr.AbhishekRaut", "Computer", "9423773796", "abhishek.raut@pccoepune.org"],
+                                                            ["9", "Mrs. Lata Raut", "Hostel", "8857975362", "lata.raut@gmail.com"]], header=True)])])
+    ingest("https://www.pccoepune.com/contact-us.php", "Contact PCCOE",
+           [Unit("section", 1, blocks=[Block("text", "Contact information for admissions: phone 020-27653168, email info@pccoepune.org")])])
+    model["plan"] = plan_json("contact information for Abhishek Raut",
+                              [("What is the contact information for Abhishek Raut?", [("Abhishek Raut contact information", "exact"),
+                                                                                       ("faculty contact details email phone", "synonym")])],
+                              answer_type="contact")
+    model["plan"]["entities"]["persons"] = ["Abhishek Raut"]
+    model["answer"] = "Mr. Abhishek Raut (Computer): 9423773796, abhishek.raut@pccoepune.org [1]."
+    res = service.answer("mala abhishek raut yancha contact information de")
+    top = res["trace"]["retrieval"]["groups"][0]["top"]
+    assert top and top[0]["url"].endswith("equal-opportunity-cell1.php")
+    assert all("contact-us" not in t["url"] for t in top)  # generic contact page is not used as evidence for a named person
+    assert res["meta"]["route"] == "rag" and "9423773796" in res["answer"]
