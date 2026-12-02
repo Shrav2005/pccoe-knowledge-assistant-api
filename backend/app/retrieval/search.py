@@ -87,12 +87,13 @@ def _tsquery_terms(terms: list[str]) -> str:
     return " | ".join(dict.fromkeys(lex))[:2000]
 
 
-def fts(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
-    terms = tx.content_terms(q)
-    expr = _tsquery_terms(terms)
-    if not expr:
-        return []
-    where, params = _filters(a)
+# Words so common in a college corpus that they carry almost no ranking signal (ts_rank has no IDF).
+TOPICAL = GENERIC | {"syllabus", "exam", "exams", "examination", "examinations", "fee", "fees", "notice", "notices", "schedule",
+                     "timetable", "semester", "sem", "course", "courses", "subject", "subjects", "curriculum", "structure", "scheme",
+                     "give", "tell", "about", "show", "list", "detail", "pune", "b", "tech", "btech"}
+
+
+def _run_fts(s, where: str, params: dict, expr: str, k: int) -> list[int]:
     sql = (f"SELECT c.id FROM chunks c, to_tsquery('english', :q) qe, to_tsquery('simple', :q) qs "
            f"WHERE {where} AND (c.tsv @@ qe OR c.tsv @@ qs) "
            f"ORDER BY ts_rank_cd(c.tsv, qe, 32) + 0.5 * ts_rank_cd(c.tsv, qs, 32) DESC LIMIT :k")
@@ -102,6 +103,23 @@ def fts(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
         LOG.warning("fts failed: %s", exc)
         s.rollback()
         return []
+
+
+def fts(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
+    """Two passes: all specific terms together (AND — precise and fast), then any specific term (OR). Generic topical words
+    are dropped when specific words exist, otherwise 'syllabus' would outrank 'distributed systems' in every booklet."""
+    terms = tx.content_terms(q)
+    specific = [t for t in terms if t not in TOPICAL]
+    where, params = _filters(a)
+    out: list[int] = []
+    if len(specific) >= 1:
+        lex = [w for t in specific for w in LEXEME.findall(t.lower()) if len(w) > 1 or w.isdigit()]
+        if lex:
+            out = _run_fts(s, where, params, " & ".join(dict.fromkeys(lex))[:2000], k)
+    expr = _tsquery_terms(specific or terms)
+    if expr and len(out) < k:
+        out += [i for i in _run_fts(s, where, params, expr, k) if i not in out]
+    return out[:k]
 
 
 def phrase(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
@@ -252,7 +270,8 @@ def retrieve(a: QueryAnalysis, queries: list[str], top_k: int | None = None) -> 
         t = time.perf_counter()
         for i, q in enumerate(queries):
             lists.append((f"fts{i}", 1.0, fts(s, q, a, k)))
-        lists.append(("phrase", 0.6, phrase(s, queries[0], a, 20)))
+        for i, q in enumerate(dict.fromkeys([queries[0], *a.search_queries[:2]])):
+            lists.append((f"phrase{i}", 0.6, phrase(s, q, a, 20)))
         lists.append(("exact", 0.8, exact(s, a.original, a, 20)))
         timings["fts_ms"] = round((time.perf_counter() - t) * 1000, 1)
         t = time.perf_counter()
