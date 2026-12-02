@@ -69,13 +69,23 @@ def embed_loop() -> None:
     from app.cache.redis_cache import cache
     from app.ingestion.pipeline import embed_pending
 
+    # New vectors only add a search path to text that is already keyword-searchable, so cached answers are refreshed at
+    # most every 15 minutes (and once when the backlog drains) instead of after every batch, which would keep the answer
+    # cache permanently empty during a large backlog. New or changed documents still invalidate immediately (pipeline).
+    unflushed, last_bump = 0, time.monotonic()
     while not STOP.is_set():
         try:
             r = embed_pending(limit=512, batch=64)
             if r["embedded"]:
-                cache.bump_kb_version()
+                unflushed += r["embedded"]
                 LOG.info("embedded %d chunks", r["embedded"])
+                if time.monotonic() - last_bump >= 900:
+                    cache.bump_kb_version()
+                    unflushed, last_bump = 0, time.monotonic()
                 continue
+            if unflushed:
+                cache.bump_kb_version()
+                unflushed, last_bump = 0, time.monotonic()
         except Exception:
             LOG.exception("embedding loop error")
         STOP.wait(5)
