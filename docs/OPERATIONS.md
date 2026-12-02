@@ -79,6 +79,18 @@ and VM reboots as long as the VM's boot volume remains. Keep an off-VM backup fo
 For updates, SSH in, run `git pull --ff-only`, then rerun `bash scripts/deploy-oci.sh`. Do not run `docker compose down -v`
 unless you intentionally want to delete persistent data.
 
+### Vercel frontend with the OCI backend
+
+The root `vercel.json` deploys the Vite frontend and a small Node.js API proxy as Vercel services. Public `/api/*` requests
+go to the proxy, which forwards them to the OCI HTTPS origin; all other paths go to the frontend. The proxy preserves the
+browser's same-origin session-cookie flow. The persistent FastAPI API, worker, PostgreSQL, Redis, and document storage remain
+on the OCI VM.
+
+Import the repository with its root directory set to the repository root. Once the OCI deployment script prints its HTTPS
+URL, set `API_ORIGIN` to that origin in the Vercel project's environment variables for the `api_proxy` service, then redeploy.
+Do not include a path in `API_ORIGIN`; for example, use `https://<oci-hostname>`. No Vercel service binding is needed: the
+proxy calls an external OCI host, while `/api/*` is exposed through the top-level Vercel rewrite.
+
 **Render:** `render.yaml` defines the web service, background worker, PostgreSQL (enable the `vector` extension — the migration
 does `CREATE EXTENSION vector`) and a Key Value (Redis) instance. The web and worker services each need ≥ 2 GB RAM (local models).
 Note: Render's worker disk is ephemeral; original documents are re-downloaded on the next sync if lost (the index lives in PostgreSQL).
