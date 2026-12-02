@@ -44,7 +44,7 @@ class LocalEmbeddings(EmbeddingProvider):
 
     def embed_documents(self, texts: list[str]) -> np.ndarray:
         model = self._load()
-        vecs = np.asarray(list(model.passage_embed([t[:2000] for t in texts], batch_size=16)), dtype=np.float32)
+        vecs = np.asarray(list(model.passage_embed([t[:1200] for t in texts], batch_size=16)), dtype=np.float32)
         return _validate(vecs, self.dim)
 
     def embed_query(self, text: str) -> np.ndarray:
