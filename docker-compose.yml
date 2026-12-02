@@ -64,6 +64,7 @@ services:
     <<: *app
     mem_limit: 2560m
     cpus: 4          # site is public: keep CPU headroom for answering (api) and PostgreSQL; raise for faster bulk indexing
+    cpu_shares: 128  # low priority: under CPU contention chat answers (api, db: default 1024) win; idle CPU still indexes
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pccoe}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-pccoe}
       REDIS_URL: redis://redis:6379/0

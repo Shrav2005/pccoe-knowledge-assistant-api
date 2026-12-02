@@ -92,7 +92,8 @@ class Settings(BaseSettings):
     gemini_planner_models: CsvList = Field(default_factory=lambda: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
     gemini_embedding_model: str = "gemini-embedding-001"
     llm_timeout_s: float = 20
-    llm_deadline_s: float = 35
+    llm_deadline_s: float = 25           # answer generation: after this the extractive (cited excerpts) answer is used
+    planner_deadline_s: float = 6        # query planning: after this the keyword planner is used
 
     # --- cache
     cache_enabled: bool = True

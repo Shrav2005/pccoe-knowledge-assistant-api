@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass, field
 
 from app.core.config import settings
@@ -162,7 +163,7 @@ def _llm_plan(question: str, history: list[str], corrections: dict) -> dict:
     # A truncated / malformed plan is retried on the next planner model (with more room) before falling back to keyword
     # queries, so the first attempt at a question gets the same quality as a repeat.
     chain = list(dict.fromkeys(list(settings.gemini_planner_models) + list(settings.gemini_models)))
-    t_end = time.monotonic() + 18
+    t_end = time.monotonic() + 18  # runs on past the caller's cap so a late plan is cached for the next ask
     data, last = None, None
     for i in range(len(chain)):
         remaining = t_end - time.monotonic()
@@ -205,6 +206,9 @@ def _fallback_subquestions(a: QueryAnalysis, corrected: str) -> list[SubQuestion
     return [SubQuestion(corrected, qs)]
 
 
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="planner")
+
+
 def build_plan(question: str, history: list[str]) -> Plan:
     t0 = time.perf_counter()
     a = analyze(question, history)
@@ -217,9 +221,15 @@ def build_plan(question: str, history: list[str]) -> Plan:
 
     data, source, err = None, "fallback", None
     if llm.enabled():
+        # Hard wall-clock cap: a plan normally takes ~2 s; when Gemini is overloaded the keyword planner answers instead of
+        # making the user wait. A late LLM plan still finishes in the background and is cached for the next asker.
+        fut = _POOL.submit(_llm_plan, question, history, corrections)
         try:
-            data = _llm_plan(question, history, corrections)
+            data = fut.result(timeout=settings.planner_deadline_s)
             source = "llm"
+        except FutureTimeout:
+            err = f"timeout: planner exceeded {settings.planner_deadline_s:g}s"
+            LOG.info("planner fallback (%s)", err)
         except llm.LLMUnavailable as exc:
             err = f"{exc.kind}: {exc}"
             LOG.info("planner fallback (%s)", err)
