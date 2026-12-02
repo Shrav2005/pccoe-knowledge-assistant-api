@@ -238,6 +238,8 @@ def test_junk_document_titles_fall_back_to_file_name():
     ("मुझे हॉस्टल की फीस बताइए", "hi"),
     ("who is the principal", "en"),
     ("is there a hostel", "en"),
+    ("majhi attendance kami aahe exam la basu shakto ka", "romanised-mr"),
+    ("ID card harvla duplicate kasa milvaycha", "romanised-mr"),
 ])
 def test_language_detection_tells_hindi_marathi_and_english_apart(question, lang):
     assert tx.detect_language(question) == lang

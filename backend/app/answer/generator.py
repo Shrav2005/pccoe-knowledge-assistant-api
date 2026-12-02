@@ -50,7 +50,12 @@ Rules (follow strictly):
 8. Reply in {language}. Hinglish means Hindi written in English letters the way students chat ("Girls hostel ki fees
    **₹1,00,000** hai"); Romanised Marathi means Marathi in English letters ("Girls hostel chi fee **₹1,00,000** aahe").
    For Hindi or Marathi use Devanagari script. In every language keep names, course and department names, codes and all
-   numbers exactly as printed, and write table headers and labels in the reply language."""
+   numbers exactly as printed, and write table headers and labels in the reply language.
+9. When the student describes a problem or asks what to do / whom to contact: lead with what they should do (the steps,
+   forms, documents or rule from the passages), then **whom to contact** with the exact office, person, phone and email
+   the passages give. If the passages do not describe the exact procedure, say that in one short sentence (not as the
+   opening) and still give the closest official rule and the responsible office's contact details. Never end with only
+   "contact the office" when a passage provides that office's contact details."""
 
 # Writing guidance per answer type (prose guidance — never to be copied as literal labels into the answer).
 FORMAT_HINTS = {

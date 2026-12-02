@@ -149,6 +149,9 @@ kay aahe ahe aahet ahet kiti konte konta konti kuthe kuthla kuthli kasa kashi ka
 tumhala majha maza mazha majhe maze tyacha tichi tyanchi hote asel aste karu kara karava karayche karaycha karaychi
 pahije havay hava havi konla konala sathi saathi sanga sangal sangu yeil yete yeto milel milte ani pan che cha chi chya
 madhye made nahi naahi vicharayche vicharyache vicharaycha vicharu kontya ithe tithe mhanje
+majhi mazi majha mazya majhya shakto shakte shakel shakta zala zali zale jhala jhali ata aata tar pudhe lagel lagtil
+lagte milvaycha milavaycha harvla harvle bharli bharle dili dila ghyaycha ghyaychi keli kela kele kuthun tyasathi
+kasa kay mhanun karun kinva aamhi tumcha tumchi tumche ahot hoil hotil
 """.split())
 STOPWORDS |= HINGLISH_WORDS | MARATHI_ROMAN_WORDS
 DEVANAGARI_STOPWORDS = set("क्या है हैं कितनी कितना कितने कौन कब कहाँ कहां कैसे का की के को से में मैं हम आप बताओ बताइए चाहिए और भी काय आहे आहेत किती कोण कोणते कुठे कसा कशी कसे चा ची चे ला ना मध्ये आणि पण सांगा मला आम्हाला तुम्ही साठी".split())
@@ -292,7 +295,8 @@ def detect_language(text: str) -> str:
         hi = sum(w in HINDI_DEVANAGARI for w in deva)
         return "mr" if mr > hi else ("hi" if hi > mr else ("mr" if re.search(r"(आहे|येईल|मला|च्या)", text) else "hi"))
     words = norm(text).split()
-    mr = sum(w in MARATHI_ROMAN_WORDS for w in words)
+    # Marathi verb forms "karaycha / milvaychi / ghyayche" are distinctive even when the word itself is not listed
+    mr = sum(w in MARATHI_ROMAN_WORDS or bool(re.search(r"[a-z]{2}(aycha|aychi|ayche|aychya|ychi|ycha)$", w)) for w in words)
     hi = sum(w in HINGLISH_WORDS for w in words)
     if max(mr, hi) >= 2 or (max(mr, hi) == 1 and len(words) <= 4):
         return "romanised-mr" if mr > hi else "hinglish"
@@ -300,7 +304,8 @@ def detect_language(text: str) -> str:
 
 
 LANGUAGE_NAMES = {"en": "English", "hi": "Hindi written in Devanagari script (हिंदी), not in English letters",
-                  "mr": "Marathi written in Devanagari script (मराठी), not in English letters", "hinglish": "Hinglish (Romanised Hindi)", "romanised-mr": "Romanised Marathi"}
+                  "mr": "Marathi written in Devanagari script (मराठी), not in English letters", "hinglish": "Hinglish: Hindi grammar written in English letters (hai, ke liye, mein, aur, kar sakte ho), not Marathi",
+                  "romanised-mr": "Romanised Marathi: Marathi grammar and words written in English letters (aahe, sathi, madhe, ani, kinva, karu shakta, milel, lagel), never Hindi words such as hai, ka, ki, mein, ya, aur, kar sakte"}
 
 
 def content_terms(text: str) -> list[str]:

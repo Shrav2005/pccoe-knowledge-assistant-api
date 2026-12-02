@@ -131,6 +131,13 @@ Rules for queries:
   NRI = Non-Resident Indian, IL = Institute Level.
 - Never invent facts, never answer the question, never add constraints the user did not state (no department, year or
   programme unless stated or clearly implied by the conversation).
+- A student describing a PROBLEM or asking "what should I do", "whom should I contact", "how can I get/correct/apply",
+  "is there a way": plan sub-questions for (a) the official rule, procedure, form, documents or deadline involved and
+  (b) a final sub-question "Which PCCOE office or person handles <topic>, and what are their phone number and email?"
+  whose queries name the office that would handle it as documents name it (for example admission cell, accounts / fee
+  section, scholarship section, examination cell, student section, training and placement cell, hostel office, transport,
+  library, registrar, grievance committee) together with words like contact, phone, email, in-charge, coordinator.
+  When the problem spans several areas (e.g. fees + scholarship + documents), give each area its own sub-question.
 """
 
 RELATIVE_PREV = re.compile(r"\b(last|previous|prev|past)\s+(year|yr|session)\b|pichle\s+saal|pichhle\s+saal|gelya\s+varsh|magil\s+varsh|मागील\s+वर्ष|पिछले\s+साल", re.I)

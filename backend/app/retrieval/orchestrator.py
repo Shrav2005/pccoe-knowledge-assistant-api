@@ -215,8 +215,10 @@ def retrieve(plan: Plan) -> Evidence:
     errors: list[str] = []
     roles = _role_evidence(plan, plan.departments)
 
-    for i, sub in enumerate(plan.subquestions):
+    def one(i: int, sub) -> tuple[SubEvidence, int, list[str]]:
         g = SubEvidence(i, sub.question)
+        errors: list[str] = []
+        total_candidates = 0
         t = time.perf_counter()
         fused, found_by, errs = _gather(plan, sub.queries, a)
         errors += errs
@@ -246,7 +248,19 @@ def retrieve(plan: Plan) -> Evidence:
             g.rounds = 2
             total_candidates += len(more)
             timings[f"round2_{i}_ms"] = round((time.perf_counter() - t) * 1000, 1)
+        return g, total_candidates, errors
+
+    # sub-questions are independent: search them concurrently (database I/O overlaps with reranking)
+    subs = list(enumerate(plan.subquestions))
+    if len(subs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(subs)), thread_name_prefix="subq") as pool:
+            results = list(pool.map(lambda x: one(*x), subs))
+    else:
+        results = [one(i, sub) for i, sub in subs]
+    for g, n, errs in results:
         groups.append(g)
+        total_candidates += n
+        errors += errs
 
     t = time.perf_counter()
     with session_scope() as s:
