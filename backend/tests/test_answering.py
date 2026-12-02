@@ -339,3 +339,10 @@ def test_no_question_when_top_passage_is_a_year_wise_table():
     table.content = "| 2024-2025 | 992 | 60.32 | 2023-2024 | 879 | 53 | 2022-2023 | 1017 | 36 |"
     ev = _clar_ev([table, _clar_hit(2, 11, ["2023-24"]), _clar_hit(3, 12, ["2022-23"])])
     assert clarify.clarification(_clar_plan(), ev) is None
+
+
+def test_option_replies_continue_the_previous_question():
+    from app.retrieval.query import analyze
+    for reply in ["latest", "the latest one", "2025-26", "mechanical", "B.Tech"]:
+        assert analyze(reply, ["academic calendar"]).is_followup, reply
+    assert not analyze("latest placement news", ["academic calendar"]).is_followup

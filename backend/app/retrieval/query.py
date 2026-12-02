@@ -19,6 +19,8 @@ SMALL_TALK = {
     "ack": re.compile(r"^(ok(ay)?|got it|nice|cool|great|sounds good|fine|hmm+|alright|perfect)[!. ]*$", re.I),
     "identity": re.compile(r"^(who are you|what are you|what can you do|help|how (do|can) (i|you) use (this|you)|what do you know)\??$", re.I),
 }
+RECENCY_REPLY_WORDS = {"latest", "newest", "recent", "most", "current", "the", "one", "year", "please", "pls", "wala", "wali",
+                       "vala", "chalu", "naya", "nava", "navin", "sabse", "sarvat", "नवीनतम", "नवीन", "सर्वात", "नया", "सबसे", "ताज़ा"}
 COMPARE = re.compile(r"\b(compare|comparison|difference between|differences between|versus|vs\.?|better)\b", re.I)
 
 
@@ -108,7 +110,9 @@ def analyze(question: str, history: list[str]) -> QueryAnalysis:
     # contains "this"/"that". Only short, topic-less messages ("and IT?", "his email?", "what about mechanical") are follow-ups.
     explicit = re.search(r"^\s*(and|also|what about|how about|ani|aur)\b|\b(his|her|their|them|he|she|they|same one|uska|uski|unka|unki|tyacha|tichi)\b",
                          text, re.I)
-    elliptical = len(words) <= 8 and (not own_topics or (explicit and len(words) <= 5))
+    # a reply made only of recency words ("latest", "the newest one") answers our "which year?" question
+    recency_reply = all(w in RECENCY_REPLY_WORDS for w in re.findall(r"[\wऀ-ॿ]+", text.lower())) and len(words) <= 4
+    elliptical = len(words) <= 8 and (not own_topics or (explicit and len(words) <= 5) or recency_reply)
     if previous and elliptical:
         a.is_followup = True
         a.resolved = f"{previous} — follow-up: {text}"
