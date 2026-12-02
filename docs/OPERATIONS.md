@@ -43,7 +43,20 @@ Put an HTTPS reverse proxy (Caddy, Nginx, Cloudflare Tunnel) in front of `127.0.
 
 **Render:** `render.yaml` defines the web service, background worker, PostgreSQL (enable the `vector` extension — the migration
 does `CREATE EXTENSION vector`) and a Key Value (Redis) instance. The web and worker services each need ≥ 2 GB RAM (local models).
-Note: Render's worker disk is ephemeral; original documents are re-downloaded on the next sync if lost (the index lives in PostgreSQL).
+Document originals and rendered pages use shared S3-compatible object storage so both services can read the same files after
+restarts. Before deploying, configure `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID` and
+`S3_SECRET_ACCESS_KEY` in the Render dashboard; use the provider's endpoint and credentials, and grant access only to the
+application bucket. For AWS S3, leave `S3_ENDPOINT_URL` empty and provide an AWS region. `S3_PREFIX` is configurable.
+The database remains the source of truth for indexed text and metadata; Redis remains a disposable cache.
+
+Existing files in an old local `/data/storage` directory are not copied automatically. Before switching an already-running
+deployment to object storage, copy that directory to the bucket under the configured prefix while preserving the relative
+paths stored in each document's `storage_path` and `rendered_path`. Then verify a reparse job can read a stored document.
+For AWS S3, from a host that can access the old storage directory, run
+`aws s3 sync /data/storage "s3://$S3_BUCKET/$S3_PREFIX"` with credentials scoped to this bucket. For an S3-compatible
+provider, add its CLI's endpoint option. Do this before changing `STORAGE_BACKEND` to `s3`; keep the local copy until
+verification succeeds.
+Local Docker continues to use its persistent `storage` volume by default.
 
 ## Troubleshooting
 

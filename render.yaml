@@ -37,6 +37,20 @@ services:
         value: "true"
       - key: STORAGE_DIR
         value: /data/storage
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PREFIX
+        value: pccoe-knowledge-assistant
 
   - type: worker
     name: pccoe-worker

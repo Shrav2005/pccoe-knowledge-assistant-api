@@ -36,7 +36,14 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     redis_url: str = ""
     redis_port: int = 56379
+    storage_backend: str = "local"  # local | s3
     storage_dir: Path = PROJECT_ROOT / "data" / "storage"
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = "auto"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_prefix: str = ""
     model_cache_dir: Path = PROJECT_ROOT / "data" / "models"
 
     # --- crawl scope & politeness
@@ -121,6 +128,14 @@ class Settings(BaseSettings):
                 return json.loads(v)
             return [x.strip() for x in v.split(",") if x.strip()]
         return v
+
+    @field_validator("storage_backend")
+    @classmethod
+    def _validate_storage_backend(cls, value: str) -> str:
+        backend = value.strip().lower()
+        if backend not in {"local", "s3"}:
+            raise ValueError("STORAGE_BACKEND must be 'local' or 's3'.")
+        return backend
 
     @property
     def sqlalchemy_url(self) -> str:
