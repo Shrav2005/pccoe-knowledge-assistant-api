@@ -9,8 +9,29 @@ MARKER = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 NUMBER = re.compile(r"(?<![\w.])(?:₹|rs\.?\s*)?\d[\d,]*(?:\.\d+)?%?", re.I)
 
 
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
 def _norm_num(s: str) -> str:
-    return re.sub(r"[^\d.%]", "", s).rstrip(".")
+    return re.sub(r"[^0-9.%]", "", s.translate(DEVANAGARI_DIGITS)).rstrip(".")
+
+
+def _rounded_forms(nums: set[str]) -> set[str]:
+    """A passage value 98.9251126 legitimately appears in an answer as 98.93 / 98.9 / 99: accept correct roundings
+    (never other numbers)."""
+    out: set[str] = set()
+    for n in nums:
+        v = n.rstrip("%")
+        if "." not in v:
+            continue
+        try:
+            f = float(v)
+        except ValueError:
+            continue
+        decimals = len(v.split(".")[1])
+        for d in range(0, min(decimals, 4)):
+            out.add(f"{f:.{d}f}")
+    return out
 
 
 def citation_for(h: Hit, ref: int) -> dict:
@@ -60,7 +81,9 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
                         for r in refs)
         pool_nums = {_norm_num(x) for x in NUMBER.findall(pool)}
         pool_digits = re.sub(r"[^\d]", "", pool)
-        missing = [n for n in nums if n not in pool_nums and n.replace(".", "").replace("%", "") not in pool_digits]
+        rounded = _rounded_forms(pool_nums)
+        missing = [n for n in nums if n not in pool_nums and n.replace(".", "").replace("%", "") not in pool_digits
+                   and n.rstrip("%") not in rounded]
         if missing:
             report["unsupported_numbers"] += len(missing)
             report["details"].append({"numbers": missing[:5], "refs": refs[:6], "sentence": sentence[:160]})

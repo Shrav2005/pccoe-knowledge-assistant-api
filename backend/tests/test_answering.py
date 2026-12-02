@@ -216,3 +216,46 @@ def test_college_wide_table_is_not_hidden_by_department_filter(corpus, model):
     urls_ = [t["url"] for t in res["trace"]["retrieval"]["groups"][0]["top"]]
     assert any("cutoff" in u.lower() for u in urls_), urls_
     assert res["meta"]["route"] == "rag"
+
+
+def test_planner_outage_still_finds_rare_terms(corpus, monkeypatch):
+    """With the AI planner down, the deterministic queries must still reach a document through its rare, informative words
+    even when the question contains words the document never uses ('cs', 'wise')."""
+    from tests.test_retrieval_api import ingest
+    from app.ingestion.types import Block, Unit
+    from app.retrieval import lexicon
+
+    ingest("https://www.pccoepune.com/pdf/cutoff/FY-Btech-CutOff-2025-26.pdf", "FY B.Tech Cutoff A.Y.2025-26",
+           [Unit("page", 1, blocks=[Block("text", "Pimpri Chinchwad College of Engineering. First Year B.Tech Cut Off CAP Round I to IV. "
+                                                   "Category GOPENS Computer Round-1 3584 (98.92).")])], fmt="pdf")
+    lexicon.refresh_lexicon()
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+
+    def down(*a, **k):
+        raise llm.LLMUnavailable("overloaded", "unavailable")
+
+    monkeypatch.setattr(llm, "generate_json", down)
+    monkeypatch.setattr(llm, "generate_full", down)
+    res = service.answer("Can you tell me category wise cutoff for this college for cs")
+    assert res["trace"]["plan"]["source"] == "fallback"
+    urls_ = [t["url"] for t in res["trace"]["retrieval"]["groups"][0]["top"]]
+    assert any("cutoff" in u.lower() for u in urls_[:2]), urls_  # tiny test corpus: IDF is noisy, the live index is checked separately
+
+
+def test_recency_prefers_current_academic_year():
+    from app.retrieval.search import _recency
+    assert _recency(["2025-26"]) > _recency(["2022-23"])
+
+
+def test_rounded_numbers_are_accepted_but_wrong_ones_are_not():
+    from app.answer.citations import _rounded_forms
+    forms = _rounded_forms({"98.9251126", "450000"})
+    assert {"98.93", "98.9", "99"} <= forms and "98.95" not in forms and "97" not in forms
+
+
+def test_relative_year_is_resolved_without_the_ai_planner(monkeypatch):
+    from app.retrieval import planner
+    monkeypatch.setattr(llm, "enabled", lambda: False)
+    _, cur, prev = planner.academic_calendar()
+    assert planner.build_plan("mechanical cha last year cutoff kiti hota?", []).academic_years == [prev]
+    assert planner.build_plan("is saal ki fees kitni hai", []).academic_years == [cur]

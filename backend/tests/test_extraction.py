@@ -218,3 +218,12 @@ def test_wide_table_keeps_column_meaning():
 
 def test_cs_abbreviation_maps_to_computer_engineering():
     assert tx.find_departments("category wise cutoff for cs") == ["Computer Engineering"]
+
+
+def test_junk_document_titles_fall_back_to_file_name():
+    from app.ingestion.pipeline import choose_title
+    url = "https://www.pccoepune.com/pdf/cutoff/fy-b.tech-cutoff-2024-25.pdf"
+    assert "cutoff" in choose_title("effdd43df39d1c38f6b206d71b704bff1bcd1a6ceda9cd3edd63c95181714a5a.xlsx", url)
+    assert choose_title("Untitled", url) == choose_title("", url)
+    assert choose_title("Microsoft Word - Fee Structure 2026-27.docx", url) == "Fee Structure 2026-27"
+    assert choose_title("FY B.Tech Cutoff A.Y.2025-26.xlsx", url) == "FY B.Tech Cutoff A.Y.2025-26"

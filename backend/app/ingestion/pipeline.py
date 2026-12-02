@@ -116,10 +116,33 @@ def boilerplate_hashes(s: Session, host: str) -> set[str]:
 
 # ---------------------------------------------------------------- document upsert
 
+JUNK_TITLE = re.compile(
+    r"^(?:[0-9a-f]{16,}|untitled|document\d*|book\d*|sheet\d*|slide\s*\d*|presentation\d*|new\s+document|scan\w*|img[\w-]*|"
+    r"dsc\w*|\d+|[\W_]+)$", re.I)
+TITLE_PREFIX = re.compile(r"^(?:microsoft\s+(?:word|excel|powerpoint)\s*-\s*)", re.I)
+FILE_EXT = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|cdr|odt|ods|rtf|txt|csv|jpe?g|png)$", re.I)
+
+
+def _from_filename(url: str) -> str:
+    name = FILE_EXT.sub("", unquote(urlparse(url).path.rsplit("/", 1)[-1]))
+    return re.sub(r"\s+", " ", re.sub(r"[_+]+|(?<=\w)-(?=[A-Za-z])|(?<=[A-Za-z])-(?=\d)", " ", name)).strip()
+
+
+def choose_title(meta_title: str | None, url: str) -> str:
+    """Embedded PDF/Office titles are often junk (a hash, 'Microsoft Word - x.docx', 'Untitled', a scanner name). A junk
+    title makes the document unfindable by what it is, so fall back to the (usually descriptive) file name or URL."""
+    t = re.sub(r"\s+", " ", meta_title or "").strip()
+    t = FILE_EXT.sub("", TITLE_PREFIX.sub("", t)).strip()
+    stem = re.sub(r"[\s._-]+", "", t)
+    if not t or JUNK_TITLE.match(t) or JUNK_TITLE.match(stem) or len(stem) < 4:
+        t = _from_filename(url)
+    return (t or url)[:500]
+
+
 def upsert_document(s: Session, source: Source, parsed: ParsedDocument, *, data: bytes, fmt: str, storage_path: str | None,
                     rendered_path: str | None) -> Document:
     checksum = hashlib.sha256(data).hexdigest()
-    title = re.sub(r"\s+", " ", parsed.title or "").strip()[:500] or unquote(urlparse(source.url).path.rsplit("/", 1)[-1]) or source.url
+    title = choose_title(parsed.title, source.url)
     category = taxonomy.infer_category(source.url, title, parsed.text[:3000])
     dept_name = taxonomy.infer_department(source.url, title)
     years = taxonomy.find_academic_years(title + " " + unquote(source.url))

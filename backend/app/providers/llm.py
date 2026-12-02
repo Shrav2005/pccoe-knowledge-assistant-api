@@ -113,9 +113,18 @@ def generate_full(prompt: str, *, system: str | None = None, models: list[str] |
     deadline = time.monotonic() + (deadline_s or settings.llm_deadline_s)
     attempts: list[dict] = []
     last_kind = "unavailable"
-    for i, model in enumerate(chain):
+    # Pass 1 respects cooldowns; if every model failed transiently and time remains, pass 2 retries the whole chain
+    # (Gemini 503 "overloaded" spikes usually clear within seconds, so one bad moment must not fail the question).
+    plan = [(0, i, m) for i, m in enumerate(chain)] + [(1, i, m) for i, m in enumerate(chain)]
+    for pass_, i, model in plan:
+        if pass_ == 1:
+            if last_kind not in ("unavailable", "rate_limited", "timeout", "network", "empty", "invalid_json") \
+                    or deadline - time.monotonic() < 8:
+                break
+            if i == 0:
+                time.sleep(1.0 + random.uniform(0, 0.5))
         with _lock:
-            if _cooldown.get(model, 0) > time.time() and i < len(chain) - 1:
+            if pass_ == 0 and _cooldown.get(model, 0) > time.time() and i < len(chain) - 1:
                 attempts.append({"model": model, "kind": "cooldown"})
                 continue
         for attempt in range(2):
@@ -150,9 +159,11 @@ def generate_full(prompt: str, *, system: str | None = None, models: list[str] |
                 raise LLMUnavailable(f"{model}: {kind}", kind, attempts)
             if kind in ("unavailable", "rate_limited", "quota_exhausted", "timeout", "not_found"):
                 with _lock:
-                    _cooldown[model] = time.time() + {"not_found": 3600, "quota_exhausted": 900}.get(kind, 90)
-            if retry_same and attempt == 0 and kind in ("rate_limited", "network", "empty", "invalid_json"):
-                time.sleep(min(4.0, 0.6 * (2 ** attempt) + random.uniform(0, 0.4)))  # exponential backoff + jitter
+                    _cooldown[model] = time.time() + {"not_found": 3600, "quota_exhausted": 900}.get(kind, 20)
+            if kind in ("not_found", "quota_exhausted", "permission"):
+                break
+            if retry_same and attempt == 0 and pass_ == 0 and kind in ("unavailable", "rate_limited", "network", "empty", "invalid_json"):
+                time.sleep(min(4.0, 0.8 + random.uniform(0, 0.6)))  # short backoff + jitter, then the same model once more
                 continue
             break
     LOG.warning("LLM chain failed: %s", "; ".join(f"{a['model']}:{a['kind']}" for a in attempts))

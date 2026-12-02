@@ -95,6 +95,14 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
     trace["context"] = ctx_stats
     trace["llm"] = {"model": getattr(gen_result, "model", None), "attempts": getattr(gen_result, "attempts", None) or getattr(err, "attempts", []),
                     "error": getattr(err, "kind", None), "truncated": getattr(gen_result, "truncated", False)}
+    if gen_result is not None and "NOT_IN_SOURCES" in gen_result.text and max((g.best_rerank for g in ev.groups), default=0) >= 0.3:
+        # related official evidence exists but not the exact item: say what is missing, then give the closest official facts
+        t = time.perf_counter()
+        retry, passages2, stats2, err2 = gen.compose(plan, ev, history, partial=True)
+        timings["generation_partial_ms"] = round((time.perf_counter() - t) * 1000, 1)
+        trace["llm"]["partial_retry"] = getattr(err2, "kind", None) or "ok"
+        if retry is not None and "NOT_IN_SOURCES" not in retry.text:
+            gen_result, passages, ctx_stats = retry, passages2, stats2
     if gen_result is not None and "NOT_IN_SOURCES" in gen_result.text:
         return _finish(_abstain(plan, ev, "model found no support in the retrieved passages"), question, timings, t0, user_id, trace)
 

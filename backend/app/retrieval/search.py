@@ -95,6 +95,9 @@ TOPICAL = GENERIC | {"syllabus", "exam", "exams", "examination", "examinations",
                      "give", "tell", "about", "show", "list", "detail", "pune", "b", "tech", "btech"}
 
 
+YEAR_RANGE = re.compile(r"\b((?:19|20)\d\d)\s*[-–/]\s*(?:\d{2}|(?:19|20)\d\d)\b")
+
+
 def _run_fts(s, where: str, params: dict, expr: str, k: int) -> list[int]:
     sql = (f"SELECT c.id FROM chunks c, to_tsquery('english', :q) qe, to_tsquery('simple', :q) qs "
            f"WHERE {where} AND (c.tsv @@ qe OR c.tsv @@ qs) "
@@ -110,22 +113,64 @@ def _run_fts(s, where: str, params: dict, expr: str, k: int) -> list[int]:
 def fts(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
     """Two passes: all specific terms together (AND — precise and fast), then any specific term (OR). Generic topical words
     are dropped when specific words exist, otherwise 'syllabus' would outrank 'distributed systems' in every booklet."""
+    # PostgreSQL indexes '2024-25' as '2024' + '-25' (and 'A.Y.2025-26' as one token): searching for '25' can never match,
+    # so academic-year ranges are reduced to their start year here; the year itself is matched via chunk metadata.
+    q = YEAR_RANGE.sub(r"\1", q)
     terms = tx.content_terms(q)
     specific = [t for t in terms if t not in TOPICAL]
     where, params = _filters(a)
     out: list[int] = []
+    year_words = {y[:4] for y in (a.academic_years or [])}  # ranked via chunk metadata (adjust), not required as words
     if len(specific) >= 1:
-        lex = [w for t in specific for w in LEXEME.findall(t.lower()) if len(w) > 1 or w.isdigit()]
+        lex = [w for t in specific for w in LEXEME.findall(t.lower()) if (len(w) > 1 or w.isdigit()) and w not in year_words]
         if lex:
             out = _run_fts(s, where, params, " & ".join(dict.fromkeys(lex))[:2000], k)
+        if len(out) < k and len(dict.fromkeys(lex)) >= 2:
+            out += [i for i in _weighted_fts(s, where, params, list(dict.fromkeys(lex)), k) if i not in out]
     expr = _tsquery_terms(specific or terms)
     if expr and len(out) < k:
         out += [i for i in _run_fts(s, where, params, expr, k) if i not in out]
     return out[:k]
 
 
+def _weighted_fts(s, where: str, params: dict, words: list[str], k: int) -> list[int]:
+    """Partial-match pass ranked by term rarity (IDF from the corpus lexicon): a chunk matching the rare, informative words
+    of a question ('cutoff') outranks one that only matches common ones ('college', 'engineering'), even when the
+    question also contains words the document never uses ('cs', 'wise')."""
+    import math
+
+    from app.retrieval import lexicon
+
+    weights = {}
+    for w in words[:8]:
+        df, n = lexicon.doc_freq(w)
+        if df is None:
+            weights[w] = 0.5 if len(w) < 3 else math.log(n)  # too short to be in the lexicon / rarer than the lexicon floor
+        else:
+            weights[w] = math.log(n / (df + 1))
+    usable = {w: wt for w, wt in weights.items() if wt > 0.3}
+    if not usable:
+        return []
+    # candidates come only from selective words (fast GIN lookups); common words still add to the score
+    ordered = sorted(usable, key=usable.get, reverse=True)
+    selective = [w for w in ordered if usable[w] >= 2.5][:4] or ordered[:2]
+    p = {**params, "k": k, "sel": " | ".join(selective)}
+    score = []
+    for i, w in enumerate(ordered):
+        p[f"t{i}"], p[f"w{i}"] = w, round(usable[w], 3)
+        score.append(f"CASE WHEN c.tsv @@ to_tsquery('english', :t{i}) OR c.tsv @@ to_tsquery('simple', :t{i}) THEN :w{i} ELSE 0 END")
+    sql = (f"SELECT c.id FROM chunks c WHERE {where} AND (c.tsv @@ to_tsquery('english', :sel) OR c.tsv @@ to_tsquery('simple', :sel)) "
+           f"ORDER BY ({' + '.join(score)}) DESC, length(c.content) LIMIT :k")
+    try:
+        return [r[0] for r in s.execute(text(sql), p)]
+    except Exception as exc:
+        LOG.warning("weighted fts failed: %s", exc)
+        s.rollback()
+        return []
+
+
 def phrase(s, q: str, a: QueryAnalysis, k: int) -> list[int]:
-    words = [w for w in tx.content_terms(q) if not re.search(r"[ऀ-ॿ]", w)]
+    words = [w for w in tx.content_terms(YEAR_RANGE.sub(r"\1", q)) if not re.search(r"[ऀ-ॿ]", w)]
     if len(words) < 2:
         return []
     where, params = _filters(a)
@@ -260,6 +305,19 @@ def department_evidence(hit: Hit, depts: list[str]) -> bool:
     return any(re.search(p, body) for d in depts for p in tx.DEPARTMENTS.get(d, ("", [], []))[1])
 
 
+def _recency(years: list[str]) -> float:
+    """No year asked -> the current documents win: the newest academic year of a hit vs. today's academic year."""
+    import datetime as _dt
+
+    starts = [int(m.group(1)) for y in years for m in [re.match(r"(20\d\d)", str(y))] if m]
+    if not starts:
+        return 0.0
+    today = _dt.date.today()
+    current = today.year if today.month >= 6 else today.year - 1  # Indian academic years start in June/July
+    age = max(0, current - max(starts))
+    return 0.04 if age == 0 else -min(0.16, 0.05 * age)
+
+
 def adjust(hit: Hit, a: QueryAnalysis) -> float:
     adj = 0.0
     wanted = set(a.topics) | ({"faculty"} if "hod" in a.topics else set()) | ({"hostel"} if "hostel" in a.fee_subtypes else set())
@@ -274,6 +332,8 @@ def adjust(hit: Hit, a: QueryAnalysis) -> float:
             adj -= 0.30
     if a.academic_years and hit.academic_years and not set(hit.academic_years) & set(a.academic_years):
         adj -= 0.15
+    elif not a.academic_years and hit.academic_years:
+        adj += _recency(hit.academic_years)
     sems = set(a.semesters) | set(tx.YEAR_TO_SEMESTERS.get(a.year_of_study or "", []))
     if sems and hit.semesters:
         adj += 0.06 if set(hit.semesters) & sems else -0.06

@@ -36,15 +36,30 @@ def refresh_lexicon(max_words: int = 80000) -> int:
     return len(rows)
 
 
-def _words() -> set[str]:
+def _load() -> None:
     with _lock:
         if time.time() - _cache["loaded"] < 600 and _cache["words"]:
-            return _cache["words"]
+            return
     with session_scope() as s:
-        words = {r[0] for r in s.execute(text("SELECT word FROM lexicon"))}
+        rows = s.execute(text("SELECT word, ndoc FROM lexicon")).all()
+        total = s.scalar(text("SELECT max(ndoc) FROM lexicon")) or 1
     with _lock:
-        _cache.update(words=words, loaded=time.time())
-    return words
+        _cache.update(words={r[0] for r in rows}, df={r[0]: int(r[1]) for r in rows}, total=int(total), loaded=time.time())
+
+
+def _words() -> set[str]:
+    _load()
+    return _cache["words"]
+
+
+def doc_freq(word: str) -> tuple[int | None, int]:
+    """(number of child chunks containing the word, reference corpus size). None = word not in the learned vocabulary."""
+    try:
+        _load()
+    except Exception:
+        return None, 1
+    # the most frequent word occurs in roughly half the chunks: use it to approximate the corpus size
+    return _cache.get("df", {}).get(word.lower()), max(1, _cache.get("total", 1) * 2)
 
 
 def correct(text_: str) -> dict[str, str]:

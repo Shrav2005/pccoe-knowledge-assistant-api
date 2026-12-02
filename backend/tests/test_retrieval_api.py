@@ -261,3 +261,17 @@ def test_reprocess_keeps_ocr_text_for_unchanged_files(clean_db):
     with session_scope() as s:
         assert s.scalar(select(DocumentUnit.status).where(DocumentUnit.document_id == doc_id)) == "needs_ocr"
     assert scanned
+
+
+def test_academic_year_ranges_do_not_break_keyword_search(corpus):
+    """'2024-25' is indexed as '2024' + '-25'; a question with an academic year must still match on all its words."""
+    ingest("https://www.pccoepune.com/pdf/cutoff/fy-b.tech-cutoff-2024-25.pdf", "fy b.tech cutoff 2024-25",
+           [Unit("page", 1, blocks=[Block("text", "Branch / Category | E&TC: Round-1, Round-2. OBC / GOBCS — E&TC — Round-1: 16758 (94.44)")])],
+           fmt="pdf")
+    from app.retrieval import query
+    a = query.analyze("E&TC cutoff 2024-25 for OBC", [])
+    a.academic_years = ["2024-25"]
+    with session_scope() as s:
+        ids = search.fts(s, "E&TC cutoff 2024-25 for OBC", a, 5)
+        urls_ = [s.scalar(text("SELECT d.original_url FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.id=:i"), {"i": i}) for i in ids]
+    assert urls_ and urls_[0].endswith("fy-b.tech-cutoff-2024-25.pdf"), urls_

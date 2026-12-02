@@ -93,6 +93,9 @@ Recent user messages in this conversation (oldest first; use only to resolve ref
 
 Current message: {question}
 Spelling corrections found against the college corpus (may be empty): {corrections}
+Today is {today}; the current academic year is {current_ay} (Indian academic years run June-May). Resolve relative time
+("this year", "last year", "previous year", "current", "upcoming") into explicit academic years like {prev_ay} in
+"normalized", in entities.years and in the queries.
 
 Return ONE JSON object:
 {{
@@ -129,6 +132,19 @@ Rules for queries:
   programme unless stated or clearly implied by the conversation).
 """
 
+RELATIVE_PREV = re.compile(r"\b(last|previous|prev|past)\s+(year|yr|session)\b|pichle\s+saal|pichhle\s+saal|gelya\s+varsh|magil\s+varsh|मागील\s+वर्ष|पिछले\s+साल", re.I)
+RELATIVE_CUR = re.compile(r"\b(this|current|present)\s+(year|yr|session)\b|is\s+saal|ya\s+varsh|चालू\s+वर्ष|इस\s+साल", re.I)
+
+
+def academic_calendar() -> tuple[str, str, str]:
+    """(today ISO date, current academic year '2026-27', previous academic year '2025-26') from the real clock."""
+    import datetime as _dt
+
+    d = _dt.date.today()
+    start = d.year if d.month >= 6 else d.year - 1
+    return d.isoformat(), f"{start}-{str(start + 1)[2:]}", f"{start - 1}-{str(start)[2:]}"
+
+
 _cache: dict[str, tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 
@@ -139,12 +155,14 @@ def _llm_plan(question: str, history: list[str], corrections: dict) -> dict:
         hit = _cache.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
+    today, cur, prev = academic_calendar()
     prompt = PROMPT.format(college_full=settings.college_full_name, question=question, corrections=json.dumps(corrections) or "{}",
-                           history="\n".join(f"- {h}" for h in history[-3:]) or "- (none)", answer_types=" | ".join(ANSWER_TYPES))
+                           history="\n".join(f"- {h}" for h in history[-3:]) or "- (none)", answer_types=" | ".join(ANSWER_TYPES),
+                           today=today, current_ay=cur, prev_ay=prev)
     # A truncated / malformed plan is retried on the next planner model (with more room) before falling back to keyword
     # queries, so the first attempt at a question gets the same quality as a repeat.
-    chain = list(settings.gemini_planner_models)
-    t_end = time.monotonic() + 16
+    chain = list(dict.fromkeys(list(settings.gemini_planner_models) + list(settings.gemini_models)))
+    t_end = time.monotonic() + 18
     data, last = None, None
     for i in range(len(chain)):
         remaining = t_end - time.monotonic()
@@ -255,5 +273,11 @@ def build_plan(question: str, history: list[str]) -> Plan:
         plan = Plan(question, corrected, a.language, "", "general", "simple", {}, subs, [], None,
                     a.departments, a.semesters, a.academic_years, a.is_followup, a.resolved, source, corrections, a,
                     {}, "table" if table_like else "direct", table_like, err)
+    if not plan.academic_years:  # relative time words also work when the AI planner is unavailable
+        _, cur, prev = academic_calendar()
+        if RELATIVE_PREV.search(question):
+            plan.academic_years = [prev]
+        elif RELATIVE_CUR.search(question):
+            plan.academic_years = [cur]
     plan.planner_ms = round((time.perf_counter() - t0) * 1000, 1)
     return plan
