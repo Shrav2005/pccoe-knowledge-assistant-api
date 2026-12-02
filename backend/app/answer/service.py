@@ -140,6 +140,17 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
     queries = qmod.search_queries(a)
     r = search.retrieve(a, queries)
     timings.update(r.timings)
+    if not r.confident and not a.planner and llm.enabled():
+        # second pass: let the planner fix spelling / rephrase (e.g. "ditributed system syllabus"), then search again
+        t = time.perf_counter()
+        qmod.apply_plan(a, qmod.plan(a, history))
+        timings["planner_ms"] = round((time.perf_counter() - t) * 1000, 1)
+        if a.search_queries:
+            queries = qmod.search_queries(a)
+            r2 = search.retrieve(a, queries)
+            timings["retrieval_retry_ms"] = r2.timings.get("retrieval_total_ms")
+            if r2.confident or (r2.hits and not r.hits):
+                r = r2
     debug = {"queries": queries, "confident": r.confident, "top_score": round(r.top_score, 3), "coverage": round(r.coverage, 3),
              "retrieval_cache": r.cache_hit, "planner": bool(a.planner)}
 

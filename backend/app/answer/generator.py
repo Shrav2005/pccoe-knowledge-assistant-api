@@ -94,10 +94,17 @@ def extractive(a: QueryAnalysis, evidence: list[Hit]) -> str:
 
 def diagnose_missing(a: QueryAnalysis) -> str:
     """Distinguish not discovered / not fetched / failed / awaiting OCR / not retrieved, using the source inventory."""
-    terms = [t for t in a.core_terms if t not in ("department", "college", "pccoe") and len(t) > 2][:5]
+    generic = {"department", "college", "pccoe", "syllabus", "exam", "exams", "examination", "examinations", "fee", "fees", "notice",
+               "notices", "timetable", "schedule", "semester", "begin", "start", "when", "give", "details", "information", "list"}
+    specific = sorted({t for t in a.core_terms if t not in generic and len(t) > 2}, key=len, reverse=True)[:3]
+    terms = specific or [t for t in a.core_terms if len(t) > 2][:2]
+    if a.semesters:  # "Semester VII" appears in file names as Sem-VII / Sem 7 / SemVII
+        roman = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V", 6: "VI", 7: "VII", 8: "VIII"}[a.semesters[0]]
+        terms = [t for t in terms if t.lower() not in ("vii", "viii", "vi", "iv", "iii", "ii")] + [f"sem%{roman}"]
     if not terms:
         return "not_retrieved"
-    like = " OR ".join(f"(s.url ILIKE :t{i} OR s.title ILIKE :t{i})" for i in range(len(terms)))
+    # a source counts only if it matches ALL the specific terms (one shared generic word is not evidence)
+    like = " AND ".join(f"(s.url ILIKE :t{i} OR s.title ILIKE :t{i})" for i in range(len(terms)))
     params = {f"t{i}": f"%{t}%" for i, t in enumerate(terms)}
     with session_scope() as s:
         rows = s.execute(text(f"SELECT s.status, s.exclusion_reason, d.processing_status FROM sources s LEFT JOIN documents d ON d.source_id=s.id "
