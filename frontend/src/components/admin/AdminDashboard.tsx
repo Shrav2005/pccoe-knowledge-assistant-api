@@ -328,11 +328,59 @@ function Evaluation({ flash }: { flash: (ok: boolean, t: string) => void }) {
 
 function Queries() {
   const { data } = usePoll<any[]>('/admin/queries', 10000);
+  const [trace, setTrace] = useState<any>(null);
   return (
-    <Card title="Recent questions">
-      <Table head={['Question', 'Route', 'Grounded', 'Citations', 'Latency', 'When']} rows={(data || []).map((q) => [
-        <span className="line-clamp-2 max-w-md">{q.question}</span>, <Badge>{q.route}</Badge>, q.grounded ? 'yes' : 'no',
-        `${q.citation_count}${q.citation_failures ? ` (${q.citation_failures} flagged)` : ''}`, fmtMs(q.total_ms) + (q.cache_hit ? ' · cached' : ''), when(q.created_at)])} />
-    </Card>
+    <>
+      <Card title="Recent questions — click one to see how it was answered">
+        <Table head={['Question', 'Route', 'Evidence', 'Citations', 'Latency', 'When']} rows={(data || []).map((q) => [
+          <button className="line-clamp-2 max-w-md text-left text-brand-700 hover:underline dark:text-brand-200"
+            onClick={() => api(`/admin/queries/${q.id}`).then(setTrace)}>{q.question}</button>,
+          <Badge>{q.route}</Badge>, q.evidence_status ?? (q.grounded ? 'grounded' : '—'),
+          `${q.citation_count}${q.citation_failures ? ` (${q.citation_failures} flagged)` : ''}`, fmtMs(q.total_ms) + (q.cache_hit ? ' · cached' : ''), when(q.created_at)])} />
+      </Card>
+      {trace && <QueryTrace t={trace} onClose={() => setTrace(null)} />}
+    </>
+  );
+}
+
+function QueryTrace({ t, onClose }: { t: any; onClose: () => void }) {
+  const tr = t.trace || {};
+  const plan = tr.plan || {};
+  const section = 'mt-5 text-sm font-bold uppercase tracking-wide text-slate-500';
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" onClick={onClose}>
+      <div className="scrollbar-thin h-full w-full max-w-3xl overflow-y-auto bg-white p-6 text-sm shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div><p className="text-xs text-slate-400">{when(t.created_at)} · {t.route} · {tr.evidence_status} · {fmtMs(t.total_ms)}</p>
+            <h3 className="font-display text-lg font-bold">{t.question}</h3></div>
+          <button onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close"><X size={18} /></button>
+        </div>
+        <h4 className={section}>Interpretation ({plan.source})</h4>
+        <p><b>Normalized:</b> {plan.normalized}</p>
+        <p><b>Intent:</b> {plan.intent || '—'} · <b>type</b> {plan.answer_type} · <b>complexity</b> {plan.complexity} · <b>language</b> {plan.language}</p>
+        {plan.corrections && Object.keys(plan.corrections).length > 0 && <p><b>Spelling:</b> {Object.entries(plan.corrections).map(([a, b]) => `${a}→${b}`).join(', ')}</p>}
+        {plan.departments?.length > 0 && <p><b>Departments:</b> {plan.departments.join(', ')}</p>}
+        {plan.planner_error && <p className="text-amber-600">Planner fallback: {plan.planner_error}</p>}
+        <h4 className={section}>Generated queries</h4>
+        {(plan.subquestions || []).map((s: any, i: number) => (
+          <div key={i} className="mt-2"><p className="font-semibold">{i + 1}. {s.question}</p>
+            <ul className="ml-4 list-disc">{s.queries.map((q: any, j: number) => <li key={j}><Badge>{q.type}</Badge> {q.text}</li>)}</ul></div>))}
+        <h4 className={section}>Retrieved evidence ({tr.retrieval?.candidates ?? 0} candidates{tr.retrieval?.vector_available === false ? ', vector search unavailable' : ''})</h4>
+        {(tr.retrieval?.groups || []).map((g: any, i: number) => (
+          <div key={i} className="mt-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <p className="font-semibold">{g.question} <span className="text-xs text-slate-400">best rerank {g.best_rerank} · coverage {g.coverage} · rounds {g.rounds}</span></p>
+            {g.top.map((h: any, j: number) => (
+              <p key={j} className="mt-1 text-xs"><a href={h.url} target="_blank" rel="noreferrer" className="text-brand-600">{h.title}</a>{h.unit ? ` · p.${h.unit}` : ''} · rerank {h.rerank}
+                <span className="block text-slate-400">found by: {(h.found_by || []).join(' | ')}</span></p>))}
+          </div>))}
+        <h4 className={section}>Generation</h4>
+        <p>Model {tr.llm?.model ?? '—'} {tr.llm?.error ? `· error: ${tr.llm.error}` : ''} · context {tr.context?.passages ?? 0} passages / {tr.context?.context_chars ?? 0} chars</p>
+        <pre className="mt-1 overflow-x-auto rounded bg-slate-50 p-2 text-xs dark:bg-slate-800">{JSON.stringify(tr.llm?.attempts || [], null, 1)}</pre>
+        <h4 className={section}>Validation</h4>
+        <pre className="overflow-x-auto rounded bg-slate-50 p-2 text-xs dark:bg-slate-800">{JSON.stringify(tr.validation || {}, null, 1)}</pre>
+        <h4 className={section}>Stage timings</h4>
+        <div className="flex flex-wrap gap-1">{Object.entries(t.timings || {}).map(([k, v]) => <Badge key={k}>{k}: {fmtMs(Number(v))}</Badge>)}</div>
+      </div>
+    </div>
   );
 }

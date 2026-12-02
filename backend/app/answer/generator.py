@@ -37,18 +37,21 @@ Rules (follow strictly):
    tables for comparisons or amounts by category). No raw HTML, no JSON, no repetition.
 8. Reply in {language}."""
 
+# Writing guidance per answer type (prose guidance — never to be copied as literal labels into the answer).
 FORMAT_HINTS = {
-    "rule": "Format: **Rule** (plain statement) → conditions/exceptions → the document title, section/clause and page as given "
-            "in the passage header → a short exact quotation in quotes → what it means for the student.",
-    "person": "Format: **Name** → designation and department → responsibilities/activities/achievements that the passages state. "
-              "Say if a role may be historical (e.g. from an older event report).",
-    "contact": "Format: the right office/person → verified phone/email/address → what to contact them for.",
-    "comparison": "Format: a comparison table with one row per item and the compared attributes as columns.",
-    "fees": "Format: a table by category/programme with each fee component as stated; state the academic year; never add up "
-            "components unless the passage gives the total.",
-    "schedule": "Format: academic year, programme, semester, exam/event, dates; say whether the schedule is tentative.",
-    "list": "Format: a grouped bullet list.",
-    "procedure": "Format: numbered steps with required documents/links as stated.",
+    "rule": "Writing guidance: state the rule plainly first, then its conditions and exceptions. Mention which document, "
+            "section/clause and page it comes from in natural sentences, include one short exact quotation where it helps, and "
+            "end with what it means for the student. If programmes or regulation versions differ, separate them.",
+    "person": "Writing guidance: start with the person's name and current designation and department, then responsibilities, "
+              "activities and achievements the passages state. Point out when a role may be historical.",
+    "contact": "Writing guidance: name the right office or person, give the verified phone/email/address, and say what to contact "
+               "them for.",
+    "comparison": "Writing guidance: use a comparison table with one row per item and the compared attributes as columns.",
+    "fees": "Writing guidance: use a table by category/programme with each fee component as stated and the academic year; do not "
+            "add up components unless the passage prints the total.",
+    "schedule": "Writing guidance: give academic year, programme, semester, exam/event and dates; say if the schedule is tentative.",
+    "list": "Writing guidance: a grouped bullet list.",
+    "procedure": "Writing guidance: numbered steps with the required documents and links as stated.",
 }
 
 

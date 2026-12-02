@@ -24,7 +24,7 @@ def citation_for(h: Hit, ref: int) -> dict:
 
 def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
     """Return (answer with renumbered markers, citations, report)."""
-    report = {"invalid_markers": 0, "unsupported_numbers": 0, "sentences_checked": 0}
+    report = {"invalid_markers": 0, "unsupported_numbers": 0, "sentences_checked": 0, "details": []}
     used: list[int] = []
     for m in MARKER.finditer(answer):
         for n in re.findall(r"\d+", m.group(1)):
@@ -54,12 +54,16 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
         if not refs or not nums:
             return sentence
         report["sentences_checked"] += 1
-        pool = " ".join(evidence[r - 1].content + " " + evidence[r - 1].context + " " + evidence[r - 1].title for r in refs)
+        # numbers may legitimately come from the passage header too (page number, clause/section, academic year, title)
+        pool = " ".join(f"{evidence[r - 1].content} {evidence[r - 1].context} {evidence[r - 1].title} {evidence[r - 1].heading} "
+                        f"{evidence[r - 1].unit_number or ''} {evidence[r - 1].section_ref} {' '.join(evidence[r - 1].academic_years)}"
+                        for r in refs)
         pool_nums = {_norm_num(x) for x in NUMBER.findall(pool)}
         pool_digits = re.sub(r"[^\d]", "", pool)
         missing = [n for n in nums if n not in pool_nums and n.replace(".", "").replace("%", "") not in pool_digits]
         if missing:
             report["unsupported_numbers"] += len(missing)
+            report["details"].append({"numbers": missing[:5], "refs": refs[:6], "sentence": sentence[:160]})
             return sentence.rstrip() + " *(⚠ not verified in the cited source)*"
         return sentence
 
@@ -80,10 +84,12 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
     # quotations must appear verbatim (ignoring whitespace/case) in the passages
     corpus = re.sub(r"\s+", " ", " ".join(h.content + " " + h.context for h in evidence)).lower()
     report["quotes_checked"] = report["unverified_quotes"] = 0
-    for qm in re.finditer(r"[\"“]([^\"”]{15,300})[\"”]", answer):
+    # a quotation is a quoted span on one line, without markdown or citation markers inside it
+    for qm in re.finditer(r"[\"“]([^\"”\n\[\]*`|]{15,300})[\"”]", answer):
         report["quotes_checked"] += 1
         if re.sub(r"\s+", " ", qm.group(1)).lower().strip(" .,") not in corpus:
             report["unverified_quotes"] += 1
+            report["details"].append({"quote": qm.group(1)[:160]})
 
     answer = MARKER.sub(repl, answer)
     answer = re.sub(r"(\[\d+\])(?:\s*\1)+", r"\1", answer)  # [1][1] -> [1]
