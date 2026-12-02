@@ -46,14 +46,22 @@ def dispatch(job) -> dict:
 
 
 def after(job, result: dict) -> None:
-    if job.job_type in ("crawl", "retry_failed", "reprocess") and result.get("status") == "succeeded":
-        with session_scope() as s:
-            needs_ocr = s.scalar(text("SELECT count(*) FROM document_units WHERE status='needs_ocr'")) or 0
-            pending = s.scalar(text("SELECT count(*) FROM chunks WHERE level='child' AND embedding_status IN ('pending','failed')")) or 0
-        if needs_ocr and settings.ocr_enabled:
-            queue.enqueue("ocr", {}, trigger="auto")
-        if pending:
-            queue.enqueue("embed", {}, trigger="auto")
+    """Follow-up jobs after a successful crawl: retry transient failures, then re-index HTML with the site-wide
+    boilerplate learned during the crawl; OCR runs in the background lane. (Embedding is done by the embedder thread.)"""
+    if result.get("status") != "succeeded" or job.job_type not in ("crawl", "retry_failed", "reprocess"):
+        return
+    with session_scope() as s:
+        needs_ocr = s.scalar(text("SELECT count(*) FROM document_units WHERE status='needs_ocr'")) or 0
+        failed = s.scalar(text("SELECT count(*) FROM sources WHERE status='failed' AND coalesce(failure_reason,'') NOT LIKE 'HTTP 4%'")) or 0
+    if needs_ocr and settings.ocr_enabled:
+        queue.enqueue("ocr", {"workers": 2}, trigger="auto")
+    if job.job_type == "crawl":
+        if failed:
+            queue.enqueue("retry_failed", {}, trigger="auto")
+        else:
+            queue.enqueue("reprocess", {"format": "html"}, trigger="auto")
+    elif job.job_type == "retry_failed":
+        queue.enqueue("reprocess", {"format": "html"}, trigger="auto")
 
 
 def embed_loop() -> None:
