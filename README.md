@@ -74,6 +74,8 @@ docker compose exec worker python -m app.evaluation.runner   # PCCOE evaluation 
 ## Deployment
 
 The repository is a standard Docker Compose application: any VM with Docker (e.g. a 2 vCPU / 8 GB cloud VM) runs it with
-`docker compose up -d` behind an HTTPS reverse proxy (set `APP_BIND=127.0.0.1`, `COOKIE_SECURE=true`). `render.yaml` describes the
-same topology for Render (web service + background worker + managed PostgreSQL with pgvector + Key Value). See
+`docker compose up -d` behind an HTTPS reverse proxy (set `APP_BIND=127.0.0.1`, `COOKIE_SECURE=true`). For a zero-cost,
+best-effort cloud option, see the [Oracle Always Free deployment guide](docs/OPERATIONS.md#oracle-cloud-always-free).
+Oracle may reclaim idle free instances, so this is not a guaranteed-uptime service. `render.yaml` describes the same topology
+for Render (web service + background worker + managed PostgreSQL with pgvector + Key Value). See
 [docs/OPERATIONS.md](docs/OPERATIONS.md#deployment).

@@ -41,6 +41,44 @@ docker compose up -d --build
 ```
 Put an HTTPS reverse proxy (Caddy, Nginx, Cloudflare Tunnel) in front of `127.0.0.1:8800`, then set `COOKIE_SECURE=true`.
 
+### Oracle Cloud Always Free
+
+For a no-cost deployment, an OCI Ampere A1 VM can run the full Compose stack on ARM. The current Always Free allowance is
+up to 2 OCPUs and 12 GB RAM, with up to 200 GB of block storage shared across eligible resources. Availability is not
+guaranteed: OCI may reclaim an Always Free instance if it is idle, and new instances may be unavailable in a region. This is
+appropriate for a college-project demo, not a strict uptime commitment. See Oracle's
+[Always Free resource limits](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+
+1. Create an Ubuntu ARM VM in your OCI home region. Assign a public IPv4 address and allow inbound TCP ports 80 and 443 in
+   the subnet security list or network security group. Restrict SSH (TCP 22) to your own current IP. Choose enough boot
+   storage for Docker images and uploaded documents.
+2. Connect over SSH and install the required packages:
+   ```bash
+   sudo apt update
+   sudo apt install -y docker.io docker-compose-v2 git curl python3
+   sudo systemctl enable --now docker
+   sudo usermod -aG docker "$USER"
+   ```
+   Sign out and reconnect so the group change takes effect. If Ubuntu's UFW firewall is active, allow TCP ports 80 and 443
+   there as well.
+3. Clone this public repository and launch the setup script:
+   ```bash
+   git clone https://github.com/Shrav2005/pccoe-knowledge-assistant-api.git
+   cd pccoe-knowledge-assistant-api
+   bash scripts/deploy-oci.sh
+   ```
+   The script detects the VM's public IP, creates `.env` with random database/session/admin secrets if needed, keeps `.env`
+   private on the VM, builds the app natively for ARM, and starts the Compose stack with Caddy. It does not expose the database
+   or API port directly. A free `sslip.io` hostname and HTTPS certificate are configured automatically; after startup the
+   URL is printed by the script. `GEMINI_API_KEY` is optional.
+4. Open the printed URL, register the username in `ADMIN_USERS` (default `admin`), and start the first crawl from
+   **Admin dashboard → Jobs**.
+
+The database, Redis, document storage, and Caddy certificates use named Docker volumes, so they survive container rebuilds
+and VM reboots as long as the VM's boot volume remains. Keep an off-VM backup for protection against instance/volume loss.
+For updates, SSH in, run `git pull --ff-only`, then rerun `bash scripts/deploy-oci.sh`. Do not run `docker compose down -v`
+unless you intentionally want to delete persistent data.
+
 **Render:** `render.yaml` defines the web service, background worker, PostgreSQL (enable the `vector` extension — the migration
 does `CREATE EXTENSION vector`) and a Key Value (Redis) instance. The web and worker services each need ≥ 2 GB RAM (local models).
 Note: Render's worker disk is ephemeral; original documents are re-downloaded on the next sync if lost (the index lives in PostgreSQL).
