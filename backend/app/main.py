@@ -28,6 +28,10 @@ def _warmup() -> None:
         from app.providers.embeddings import get_embedder
 
         seed_reference_data()
+        from app.cache.redis_cache import cache
+
+        # the authoritative KB version lives in PostgreSQL (migrations may bump it); drop Redis' copy so it is re-read
+        cache._call(lambda c: c.delete("pccoe:kb_version"))
         get_embedder().embed_query("warm up")
         reranker.warmup()
         LOG.info("models warmed up")

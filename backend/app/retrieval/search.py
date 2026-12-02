@@ -296,8 +296,11 @@ def retrieve(a: QueryAnalysis, queries: list[str], top_k: int | None = None) -> 
             h.signals = signals.get(h.chunk_id, {})
             h.coverage = coverage(h, terms)
         t = time.perf_counter()
-        scores = reranker.rerank(a.resolved if a.is_followup else a.original,
-                                 [f"{h.title}. {h.heading}. {h.content}" for h in ordered]) if ordered else None
+        # rerank against the clearest statement of the question: the planner's corrected intent (fixes typos,
+        # translations, pronouns) when available, otherwise the resolved/original text
+        intent = str((a.planner or {}).get("intent") or "").strip()
+        rerank_query = intent if len(intent) > 5 else (a.resolved if a.is_followup else a.original)
+        scores = reranker.rerank(rerank_query, [f"{h.title}. {h.heading}. {h.content}" for h in ordered]) if ordered else None
         timings["rerank_ms"] = round((time.perf_counter() - t) * 1000, 1)
         for i, h in enumerate(ordered):
             h.rerank = scores[i] if scores else None
