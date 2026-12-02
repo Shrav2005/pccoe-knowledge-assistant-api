@@ -30,9 +30,12 @@ Rules (follow strictly):
 5. Never substitute a different department, person, programme, category, semester or academic year for the one asked.
    When sources differ by year/version/programme, say which applies to what. Older regulations may still apply to older
    batches — do not discard them; label them.
-6. Lead with the direct answer, then the supporting details. Use clean Markdown (short headings, bullets, numbered steps,
+6. Tables extracted by OCR (scanned documents) can have shifted or split columns. Before stating a table value, check it
+   against totals printed in the same table (e.g. per-column "Total"/"Fees to be paid" rows); if the alignment of a value
+   is uncertain, say so instead of guessing. Never compute new totals.
+7. Lead with the direct answer, then the supporting details. Use clean Markdown (short headings, bullets, numbered steps,
    tables for comparisons or amounts by category). No raw HTML, no JSON, no repetition.
-7. Reply in {language}."""
+8. Reply in {language}."""
 
 FORMAT_HINTS = {
     "rule": "Format: **Rule** (plain statement) → conditions/exceptions → the document title, section/clause and page as given "
