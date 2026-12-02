@@ -73,6 +73,7 @@ class Plan:
     requires_table: bool = False
     planner_error: str | None = None
     planner_ms: float = 0.0
+    varies_by: list[str] = field(default_factory=list)  # unspecified dimensions the answer depends on
 
     @property
     def all_queries(self) -> list[QuerySpec]:
@@ -83,7 +84,7 @@ class Plan:
                 "complexity": self.complexity, "entities": self.entities, "departments": self.departments,
                 "semesters": self.semesters, "academic_years": self.academic_years, "followup": self.is_followup,
                 "constraints": self.constraints, "output_format": self.output_format, "requires_table": self.requires_table,
-                "corrections": self.corrections, "source": self.source, "planner_error": self.planner_error,
+                "corrections": self.corrections, "varies_by": self.varies_by, "source": self.source, "planner_error": self.planner_error,
                 "subquestions": [{"question": s.question, "queries": [{"text": q.text, "type": q.type} for q in s.queries]} for s in self.subquestions],
                 "backup": [q.text for q in self.backup]}
 
@@ -96,7 +97,8 @@ Current message: {question}
 Spelling corrections found against the college corpus (may be empty): {corrections}
 Today is {today}; the current academic year is {current_ay} (Indian academic years run June-May). Resolve relative time
 ("this year", "last year", "previous year", "current", "upcoming") into explicit academic years like {prev_ay} in
-"normalized", in entities.years and in the queries.
+"normalized", in entities.years and in the queries — but ONLY when the user used such an expression. Never add a
+year the user did not ask about (no "current year" by default): leave entities.years empty and the queries year-free.
 
 Return ONE JSON object:
 {{
@@ -108,6 +110,13 @@ Return ONE JSON object:
  "constraints": {{"categories": [], "time_period": "", "location": "", "category_or_status": "", "negations": [], "relationships": []}},
  "output_format": "direct | table | comparison | list | procedure | timeline | calculation",
  "requires_table": true or false,
+ "varies_by": dimensions among ["academic_year", "programme", "department", "semester"] that the answer depends on but
+   the user (including the conversation) did NOT specify, and where official information is published separately per value
+   (e.g. academic calendar, timetable, cutoffs, fee structure, intake -> academic_year; syllabus -> department and
+   semester; HOD -> department; fees -> programme). Empty for people, contacts, general facts, rules that apply to all,
+   for questions that ask for all values (e.g. "all years", "branch-wise", "compare"), and for overall / record /
+   trend questions that one multi-year summary answers best (e.g. "highest package", "placement statistics",
+   "how many students placed over the years"),
  "needs_clarification": true only if the question is so ambiguous that searching would be guesswork,
  "clarification": "one short clarifying question, or empty",
  "complexity": "simple | profile | complex | multi",
@@ -125,7 +134,7 @@ Rules for queries:
   ("synonym"), the likely document ("document"), and clause/section/heading phrases for rules ("section").
 - Budget: simple 2-4 queries total, person profile 4-7, complex policy 5-10, multi-part: 2-4 per sub-question.
 - Split multi-part or complex questions into independent sub-questions (e.g. requirement, consequence, exceptions).
-- Common student abbreviations: comp/CE = Computer Engineering, IT = Information Technology, ENTC/E&TC = Electronics &
+- Common student abbreviations: comp/CE/CS = Computer Engineering, IT = Information Technology, ENTC/E&TC = Electronics &
   Telecommunication, mech = Mechanical, AIML = CSE (AI & ML), AIDS = AI & Data Science, FE/SE/TE/BE = first/second/third/final
   year, sem = semester, HOD = Head of Department, FRA = Fees Regulating Authority, CAP = Centralized Admission Process,
   NRI = Non-Resident Indian, IL = Institute Level.
@@ -274,7 +283,12 @@ def build_plan(question: str, history: list[str]) -> Plan:
         ents = data.get("entities") or {}
         llm_depts = [d for name in (ents.get("departments") or []) for d in tx.find_departments(str(name))]
         departments = list(dict.fromkeys(a.departments + llm_depts))
-        years = list(dict.fromkeys(a.academic_years + [y for v in ents.get("years") or [] for y in tx.find_academic_years(str(v))]))
+        # The model sometimes adds the current academic year on its own; keep its years only when the user (or the
+        # conversation being followed up) actually wrote a year or a relative-time expression such as "last year".
+        said_year = bool(a.academic_years or RELATIVE_PREV.search(a.resolved) or RELATIVE_CUR.search(a.resolved)
+                         or re.search(r"\b(?:19|20)\d\d\b|\b\d\d\s*[-–/]\s*\d\d\b", a.resolved))
+        llm_years = [y for v in ents.get("years") or [] for y in tx.find_academic_years(str(v))] if said_year else []
+        years = list(dict.fromkeys(a.academic_years + llm_years))
         backup = [QuerySpec(_clean_text(b), "backup", 0, 0.8) for b in (data.get("backup_queries") or [])[:4] if _clean_text(b)]
         answer_type = data.get("answer_type") if data.get("answer_type") in ANSWER_TYPES else "general"
         clar = _clean_text(data.get("clarification")) if data.get("needs_clarification") else None
@@ -289,6 +303,7 @@ def build_plan(question: str, history: list[str]) -> Plan:
                     _clean_text(data.get("intent")), answer_type, complexity, ents, subs, backup, clar or None,
                     departments, a.semesters, years, a.is_followup, a.resolved, source, corrections, a,
                     constraints, output_format, bool(data.get("requires_table")) or output_format in ("table", "comparison"), err)
+        plan.varies_by = [d for d in (data.get("varies_by") or []) if isinstance(d, str)][:4]
     else:
         subs = _fallback_subquestions(a, corrected)
         table_like = bool(re.search(r"\b(table|branch[- ]wise|category[- ]wise|matrix|distribution|compare|comparison|all \w+s)\b", question, re.I))

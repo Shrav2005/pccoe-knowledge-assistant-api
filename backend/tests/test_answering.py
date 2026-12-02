@@ -273,3 +273,69 @@ def test_current_academic_year_note_is_not_flagged_but_invented_numbers_are():
     assert rep["unsupported_numbers"] == 0 and "not verified" not in ok
     _, _, rep = validate("Round-1 cutoff is 4123 [1].", [h])
     assert rep["unsupported_numbers"] == 1
+
+
+def _clar_hit(cid, doc, years=(), depts=(), rerank=0.9, title="Academic Calendar"):
+    from app.retrieval.search import Hit
+    return Hit(chunk_id=cid, document_id=doc, title=title, url=f"https://x/{doc}.pdf", heading="", section_ref="", content="x",
+               unit_type="page", unit_number=1, category="", departments=list(depts), academic_years=list(years), semesters=[],
+               file_format="pdf", meta={}, rerank=rerank)
+
+
+def _clar_plan(**kw):
+    from types import SimpleNamespace
+    base = dict(is_followup=False, source="llm", varies_by=["academic_year"], academic_years=[], departments=[], semesters=[],
+                language="en", analysis=SimpleNamespace(year_of_study=None, programmes=[]))
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _clar_ev(hits):
+    from types import SimpleNamespace
+    return SimpleNamespace(groups=[SimpleNamespace(hits=hits)])
+
+
+def test_asks_which_year_when_sources_have_several_and_user_named_none():
+    from app.answer import clarify
+    ev = _clar_ev([_clar_hit(1, 10, ["2024-25"]), _clar_hit(2, 11, ["2026-27"]), _clar_hit(3, 12, ["2025-26"])])
+    msg, opts = clarify.clarification(_clar_plan(), ev)
+    assert opts == ["2026-27", "2025-26", "2024-25"] and "2026-27 (latest)" in msg
+    assert "konta year" in clarify.clarification(_clar_plan(language="romanised-mr"), ev)[0]
+
+
+def test_no_question_when_year_given_followup_single_variant_or_multi_year_table():
+    from app.answer import clarify
+    ev = _clar_ev([_clar_hit(1, 10, ["2024-25"]), _clar_hit(2, 11, ["2025-26"])])
+    assert clarify.clarification(_clar_plan(academic_years=["2025-26"]), ev) is None   # user named the year
+    assert clarify.clarification(_clar_plan(is_followup=True), ev) is None             # reply to our question
+    assert clarify.clarification(_clar_plan(varies_by=[]), ev) is None                 # planner: does not vary
+    assert clarify.clarification(_clar_plan(), _clar_ev([_clar_hit(1, 10, ["2024-25"]), _clar_hit(2, 10, ["2025-26"])])) is None
+    table = _clar_hit(5, 20, ["2021-22", "2022-23", "2023-24", "2024-25"])                # one passage covers all years
+    assert clarify.clarification(_clar_plan(), _clar_ev([table])) is None
+    weak = _clar_ev([_clar_hit(1, 10, ["2024-25"], rerank=0.1), _clar_hit(2, 11, ["2025-26"], rerank=0.1)])
+    assert clarify.clarification(_clar_plan(), weak) is None
+
+
+def test_asks_which_department_from_retrieved_documents():
+    from app.answer import clarify
+    ev = _clar_ev([_clar_hit(1, 10, depts=["Computer Engineering"]), _clar_hit(2, 11, depts=["Mechanical Engineering"])])
+    msg, opts = clarify.clarification(_clar_plan(varies_by=["department"]), ev)
+    assert set(opts) == {"Computer Engineering", "Mechanical Engineering"} and "department" in msg
+
+
+def test_planner_years_only_kept_when_user_mentions_a_year(model):
+    from app.retrieval import planner
+    model["plan"] = plan_json("academic calendar", [("academic calendar", [("academic calendar", "keyword")])])
+    model["plan"]["entities"] = {"years": ["2026-27"]}  # the model added the current year on its own
+    assert planner.build_plan("academic calendar", []).academic_years == []
+    model["plan"] = plan_json("academic calendar 2024-25", [("academic calendar", [("academic calendar 2024-25", "keyword")])])
+    model["plan"]["entities"] = {"years": ["2024-25"]}
+    assert planner.build_plan("academic calendar 2024-25", []).academic_years == ["2024-25"]
+
+
+def test_no_question_when_top_passage_is_a_year_wise_table():
+    from app.answer import clarify
+    table = _clar_hit(1, 10, ["2024-25"])
+    table.content = "| 2024-2025 | 992 | 60.32 | 2023-2024 | 879 | 53 | 2022-2023 | 1017 | 36 |"
+    ev = _clar_ev([table, _clar_hit(2, 11, ["2023-24"]), _clar_hit(3, 12, ["2022-23"])])
+    assert clarify.clarification(_clar_plan(), ev) is None

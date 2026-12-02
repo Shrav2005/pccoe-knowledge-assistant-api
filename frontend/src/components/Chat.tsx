@@ -51,7 +51,7 @@ function Citations({ items, relatedOnly }: { items: Citation[]; relatedOnly?: bo
   );
 }
 
-function AssistantMessage({ m, onRetry }: { m: Message; onRetry?: () => void }) {
+function AssistantMessage({ m, onRetry, onPick }: { m: Message; onRetry?: () => void; onPick?: (text: string) => void }) {
   const [copied, setCopied] = useState(false);
   const [stage, setStage] = useState(0);
   useEffect(() => {
@@ -81,6 +81,16 @@ function AssistantMessage({ m, onRetry }: { m: Message; onRetry?: () => void }) 
         <button onClick={onRetry} className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
           <RotateCcw size={14} /> Try again
         </button>
+      )}
+      {onPick && Array.isArray(m.meta?.options) && m.meta.options.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(m.meta.options as string[]).map((o) => (
+            <button key={o} onClick={() => onPick(o)}
+              className="rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-sm font-medium text-brand-700 hover:bg-brand-600 hover:text-white dark:border-brand-700 dark:bg-brand-900 dark:text-brand-100">
+              {o}
+            </button>
+          ))}
+        </div>
       )}
       <Citations items={m.citations || []} relatedOnly={m.meta?.related_only} />
       {!m.failed && (
@@ -149,7 +159,7 @@ export default function Chat({ college, username, messages, busy, loading, sugge
             ) : (
               <div key={i} className="flex gap-3">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-800"><Sparkles size={15} className="text-accent-400" /></span>
-                <div className="min-w-0 flex-1 pt-0.5"><AssistantMessage m={m} onRetry={i === messages.length - 1 ? onRetry : undefined} /></div>
+                <div className="min-w-0 flex-1 pt-0.5"><AssistantMessage m={m} onRetry={i === messages.length - 1 ? onRetry : undefined} onPick={i === messages.length - 1 && !busy ? onSend : undefined} /></div>
               </div>
             ))}
             <div ref={end} />

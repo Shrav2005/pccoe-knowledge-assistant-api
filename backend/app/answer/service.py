@@ -18,6 +18,7 @@ from app.db.models import QueryLog
 from app.db.session import session_scope
 from app.knowledge import taxonomy as tx
 from app.providers import llm
+from app.answer import clarify
 from app.retrieval import orchestrator, planner
 from app.retrieval.query import small_talk_kind
 
@@ -87,6 +88,12 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
                              "found_by": (h.signals or {}).get("found_by", [])[:3]} for h in g.hits[:5]]} for g in ev.groups]}
     if not ev.plausible:
         return _finish(_abstain(plan, ev, "no relevant evidence retrieved"), question, timings, t0, user_id, trace)
+    # several official variants (years / programmes / departments / semesters) and the user named none: ask which
+    ask = clarify.clarification(plan, ev)
+    if ask:
+        trace["clarify"] = {"options": ask[1]}
+        return _finish(_result(ask[0], route="clarify", evidence_status="clarify", language=plan.language, options=ask[1]),
+                       question, timings, t0, user_id, trace)
 
     # 3. grounded composition
     t = time.perf_counter()
