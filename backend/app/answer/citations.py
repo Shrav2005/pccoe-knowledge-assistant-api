@@ -77,6 +77,14 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
                 out.append(new)
         return "".join(f"[{n}]" for n in out)
 
+    # quotations must appear verbatim (ignoring whitespace/case) in the passages
+    corpus = re.sub(r"\s+", " ", " ".join(h.content + " " + h.context for h in evidence)).lower()
+    report["quotes_checked"] = report["unverified_quotes"] = 0
+    for qm in re.finditer(r"[\"“]([^\"”]{15,300})[\"”]", answer):
+        report["quotes_checked"] += 1
+        if re.sub(r"\s+", " ", qm.group(1)).lower().strip(" .,") not in corpus:
+            report["unverified_quotes"] += 1
+
     answer = MARKER.sub(repl, answer)
     answer = re.sub(r"(\[\d+\])(?:\s*\1)+", r"\1", answer)  # [1][1] -> [1]
     answer = re.sub(r"[ \t]+([.,;:])", r"\1", answer).strip()

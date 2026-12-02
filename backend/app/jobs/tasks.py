@@ -46,14 +46,21 @@ def ocr_document(doc_id: int) -> dict:
     budget = todo[: settings.ocr_max_pages_per_doc]
     done = 0
     for uid, number, chars in budget:
-        try:
-            txt, conf = _ocr_unit(data, fmt, number)
-            status = "extracted" if txt.strip() and (conf or 0) >= ocr.LOW_CONFIDENCE else ("low_confidence" if txt.strip() else "empty")
-        except Exception as exc:
-            txt, conf, status = "", None, "failed"
-            LOG.warning("OCR failed doc=%s page=%s: %s", doc_id, number, exc)
+        error = None
+        for attempt in range(2):  # one retry for transient failures; then the page is marked failed (never retried endlessly)
+            try:
+                txt, conf = _ocr_unit(data, fmt, number)
+                status = "extracted" if txt.strip() and (conf or 0) >= ocr.LOW_CONFIDENCE else ("low_confidence" if txt.strip() else "empty")
+                error = None
+                break
+            except Exception as exc:
+                txt, conf, status = "", None, "failed"
+                error = f"{type(exc).__name__}: {str(exc)[:300]}"
+                LOG.warning("OCR failed doc=%s page=%s attempt=%s: %s", doc_id, number, attempt + 1, error)
         with session_scope() as s:
             u = s.get(DocumentUnit, uid)
+            u.attempts = (u.attempts or 0) + 1
+            u.error = error
             if txt.strip():
                 existing = pipeline.blocks_from_json(u.blocks) if chars else []
                 u.blocks = pipeline.blocks_to_json(existing + _ocr_blocks(txt))
@@ -70,7 +77,7 @@ def ocr_document(doc_id: int) -> dict:
             for uid, _, _ in todo[len(budget):]:
                 s.get(DocumentUnit, uid).status = "failed"
         pipeline.refresh_document_stats(s, doc)
-    pipeline.finalize_document(doc_id)
+    pipeline.finalize_document(doc_id, embed=False)  # vectors come from the embedder thread (avoids lock starvation)
     return {"pages": done}
 
 

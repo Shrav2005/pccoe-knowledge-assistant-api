@@ -37,7 +37,7 @@ def _check_answer(case: dict, res: dict) -> dict:
         checks["grounded"] = bool(meta.get("grounded")) and bool(cites)
     if cites:
         checks["citations_official"] = all(OFFICIAL.match(c.get("source_url") or c["url"]) or c["url"].startswith("upload://") for c in cites)
-        report = meta.get("citation_report") or {}
+        report = (res.get("trace") or {}).get("validation") or {}
         checks["citations_valid"] = report.get("invalid_markers", 0) == 0
         checks["numbers_supported"] = report.get("unsupported_numbers", 0) == 0
         pdf_cites = [c for c in cites if c.get("format") == "pdf"]

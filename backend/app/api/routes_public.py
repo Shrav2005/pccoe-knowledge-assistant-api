@@ -151,6 +151,7 @@ async def chat(data: ChatIn, user: User = Depends(sec.current_user), db: Session
     history = [m for (m,) in db.execute(select(Message.content).where(Message.conversation_id == conv.id, Message.role == "user")
                                         .order_by(Message.id.desc()).limit(6)).all()][::-1]
     result = await run_in_threadpool(service.answer, msg, history, user.id)
+    trace = result.pop("trace", None)
     db.add(Message(conversation_id=conv.id, role="user", content=msg, citations=[], meta={}))
     db.add(Message(conversation_id=conv.id, role="assistant", content=result["answer"], citations=result["citations"], meta=result["meta"]))
     conv.updated_at = func.now()
@@ -159,7 +160,11 @@ async def chat(data: ChatIn, user: User = Depends(sec.current_user), db: Session
     db.execute(text("DELETE FROM messages WHERE conversation_id=:c AND id NOT IN (SELECT id FROM messages WHERE conversation_id=:c ORDER BY id DESC LIMIT 300)"),
                {"c": conv.id})
     db.commit()
-    return {"conversation_id": str(conv.id), **result}
+    response = {"conversation_id": str(conv.id), **result, "sources": result["citations"],
+                "evidence_status": result["meta"].get("evidence_status")}
+    if sec.is_admin(user):  # diagnostics are for administrators only
+        response["trace"] = trace
+    return response
 
 
 @router.get("/conversations")

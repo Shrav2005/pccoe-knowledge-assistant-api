@@ -1,11 +1,14 @@
-"""Question → answer orchestration with timings, caching, role verification and grounded generation."""
+"""Question → answer orchestration.
+
+understand + generate queries (planner) → multi-query hybrid retrieval with evidence map (orchestrator) → soft evidence gate
+→ grounded composition (Gemini) → formatting → validation (citations, numbers, quotes, sub-question coverage) → response.
+Every stage is timed and a diagnostic trace is stored for administrators.
+"""
 from __future__ import annotations
 
 import logging
 import re
 import time
-
-from sqlalchemy import text
 
 from app.answer import citations as cit
 from app.answer import generator as gen
@@ -15,218 +18,147 @@ from app.db.models import QueryLog
 from app.db.session import session_scope
 from app.knowledge import taxonomy as tx
 from app.providers import llm
-from app.retrieval import query as qmod
-from app.retrieval import search
+from app.retrieval import orchestrator, planner
+from app.retrieval.query import small_talk_kind
 
 LOG = logging.getLogger("pccoe.service")
 
 SMALL_TALK = {
-    "greeting": "Hi! I'm the {college} Knowledge Assistant. Ask me about admissions, fees, departments and HODs, syllabus, exams and "
-                "timetables, attendance rules, scholarships, placements, clubs, notices or contacts — I answer from official {college} "
-                "sources and cite them.",
+    "greeting": "Hi! I'm the {college} Knowledge Assistant. Ask me anything about {college} — admissions, fees, departments and "
+                "faculty, syllabus, exams and timetables, rules, scholarships, placements, clubs, notices or contacts. I answer "
+                "from official {college} sources and cite them.",
     "thanks": "You're welcome! Ask anytime.",
     "bye": "Goodbye! Come back whenever you have a question about {college}.",
     "ack": "Great — what else would you like to know about {college}?",
-    "identity": "I answer questions about {college} using only its official website and documents, and every answer links to the "
-                "exact page or PDF page it came from. Try *“Who is the HOD of Mechanical Engineering?”*, *“When do Semester VII "
-                "exams begin?”* or *“What is the attendance requirement?”*. I understand English, Hindi, Marathi and Hinglish.",
+    "identity": "I answer questions about {college} using only its official websites and documents, and every answer links to "
+                "the exact page or PDF page it came from. I understand English, Hindi, Marathi and Hinglish, spelling mistakes "
+                "and follow-up questions.",
 }
-COLLEGE_CUES = re.compile(r"\b(college|pccoe|campus|department|dept|branch|semester|sem|exam|admission|hostel|fees?|hod|faculty|placement|"
-                          r"syllabus|student|principal|director|club|notice|scholarship|library|canteen|course|programme|program|attendance)\b", re.I)
 
 
 def _result(answer: str, citations: list | None = None, **meta) -> dict:
     return {"answer": answer, "citations": citations or [], "meta": meta}
 
 
-# ---------------------------------------------------------------- verified roles
-
-def role_answer(a: qmod.QueryAnalysis) -> dict | None:
-    with session_scope() as s:
-        rows = s.execute(text(
-            "SELECT f.person, f.role, f.academic_period, f.evidence, f.unit_number, f.department_label, dep.name AS department, "
-            "d.title, d.original_url, d.file_format, d.processed_at, c.id AS chunk_id "
-            "FROM faculty_roles f JOIN departments dep ON dep.id = f.department_id JOIN documents d ON d.id = f.document_id "
-            "LEFT JOIN chunks c ON c.id = f.chunk_id "
-            "WHERE dep.name = ANY(:depts) AND f.role = 'HOD' AND d.processing_status IN ('indexed','partial') "
-            "ORDER BY dep.name, d.processed_at DESC"), {"depts": a.departments}).all()
-    if not rows:
-        return None
-    from app.knowledge.entities import person_key
-
-    def authority(r) -> int:
-        u = f"{r.original_url} {r.title}".lower()
-        if "academic-council" in u or "academic council" in u:
-            return 3
-        if re.search(r"hod|desk|about|faculty|staff|people", u) and not re.search(r"activit|event|news|achievement|report|spectrum|gallery|club", u):
-            return 2
-        return 1
-
-    lines, citations, by_dept = [], [], {}
-    for r in rows:
-        by_dept.setdefault(r.department, []).append(r)
-    for dept, all_items in by_dept.items():
-        top = max(authority(i) for i in all_items)
-        items = [i for i in all_items if authority(i) == top]
-        groups: dict[str, list] = {}
-        for i in items:
-            groups.setdefault(person_key(i.person), []).append(i)
-        names = [max((re.sub(r"\s+", " ", i.person) for i in g), key=len) for g in groups.values()]
-        items = [i for g in groups.values() for i in g]
-        refs = []
-        for i in items[:3]:
-            page = i.unit_number if i.file_format == "pdf" else None
-            url = i.original_url + (f"#page={page}" if page else "")
-            if not any(c["url"] == url for c in citations):
-                citations.append({"ref": len(citations) + 1, "title": i.title, "url": url, "source_url": i.original_url, "format": i.file_format,
-                                  "page": page, "location": f"Page {page}" if page else None, "section": None, "heading": None,
-                                  "snippet": i.evidence[:280], "chunk_id": i.chunk_id})
-            refs.append(next(c["ref"] for c in citations if c["url"] == url))
-        marks = "".join(f"[{r}]" for r in dict.fromkeys(refs))
-        period = next((i.academic_period for i in items if i.academic_period), None)
-        when = f" (academic years {period})" if period else ""
-        source_kind = {3: "the Academic Council record", 2: "the department's official page", 1: "a department activity report"}[top]
-        if len(names) == 1:
-            lines.append(f"**{names[0]}** is listed as Head of Department, **{dept}**{when}, in {source_kind}. {marks}")
-            if top == 1:
-                lines.append("_This comes from an event report, which may be dated — please confirm the current HOD with the department._")
-        else:
-            lines.append(f"Official sources list different names for the HOD of **{dept}**: " + "; ".join(f"**{n}**" for n in names) +
-                         f". {marks} The sources may be from different periods — please confirm with the department office.")
-    return _result("\n\n".join(lines), citations, route="verified-role", grounded=True)
-
-
-# ---------------------------------------------------------------- main
-
 def answer(question: str, history: list[str] | None = None, user_id: int | None = None) -> dict:
     history = history or []
     t0 = time.perf_counter()
-    timings: dict[str, float] = {}
-    a = qmod.analyze(question, history)
-    timings["understand_ms"] = round((time.perf_counter() - t0) * 1000, 1)
-    college = settings.college_name
+    timings: dict = {}
+    trace: dict = {"question": question}
 
-    if a.small_talk:
-        res = _result(SMALL_TALK[a.small_talk].format(college=college), route="small-talk", grounded=False)
-        return _finish(res, a, timings, t0, user_id)
+    kind = small_talk_kind(question)
+    if kind:
+        return _finish(_result(SMALL_TALK[kind].format(college=settings.college_name), route="small-talk",
+                               evidence_status="none"), question, timings, t0, user_id, trace)
 
-    akey = key_for("answer-v1", cache.kb_version(), tx.norm(a.original), a.language)
-    if not a.is_followup:
-        hit = cache.get_json("answer", akey)
-        if hit:
-            hit["meta"]["cache"] = "hit"
-            return _finish(hit, a, timings, t0, user_id, cache_hit=True)
+    akey = key_for("answer-v2", cache.kb_version(), question.strip().casefold(), history[-2:])
+    hit = cache.get_json("answer", akey)
+    if hit:
+        hit["meta"]["cache"] = "hit"
+        trace["cache"] = "hit"
+        return _finish(hit, question, timings, t0, user_id, trace, cache_hit=True)
 
-    if llm.enabled() and (a.clarification or qmod.needs_planner(a)):
-        t = time.perf_counter()
-        qmod.apply_plan(a, qmod.plan(a, history))  # one lightweight call, only when the rules are not enough
-        timings["planner_ms"] = round((time.perf_counter() - t) * 1000, 1)
-    if a.clarification:
-        return _finish(_result(a.clarification, route="clarify", grounded=False), a, timings, t0, user_id)
+    # 1. understanding + query generation
+    plan = planner.build_plan(question, history)
+    timings["planner_ms"] = plan.planner_ms
+    trace["plan"] = plan.trace()
+    if plan.clarification:
+        return _finish(_result(plan.clarification, route="clarify", evidence_status="clarify", language=plan.language),
+                       question, timings, t0, user_id, trace)
+    if plan.answer_type == "non_college" and llm.enabled():
+        try:
+            t = time.perf_counter()
+            g = llm.generate_full(question, system=f"You help students of {settings.college_full_name}. This question is not about "
+                                  "the college: answer briefly in the user's language and never state college-specific facts.",
+                                  temperature=0.4, max_tokens=700, deadline_s=20)
+            timings["generation_ms"] = round((time.perf_counter() - t) * 1000, 1)
+            return _finish(_result(gen.format_answer(g.text) + "\n\n*General answer — not from official college sources.*",
+                                   route="general", evidence_status="general", model=g.model), question, timings, t0, user_id, trace)
+        except llm.LLMUnavailable:
+            pass
 
-    if a.primary_topic == "hod" and set(a.own_topics) <= {"hod", "faculty"} and a.departments and not a.is_comparison:  # "HOD email" -> full search
-        res = role_answer(a)
-        if res:
-            if a.language != "en" and llm.enabled():
-                try:
-                    res["answer"], _ = llm.generate(f"Translate into {tx.LANGUAGE_NAMES[a.language]}. Keep names, markdown and [n] markers unchanged:\n\n"
-                                                    + res["answer"], models=settings.gemini_planner_models, max_tokens=500, deadline_s=10)
-                except llm.LLMUnavailable:
-                    pass
-            if not a.is_followup:
-                cache.set_json("answer", akey, res, settings.cache_answer_ttl_s)
-            return _finish(res, a, timings, t0, user_id)
+    # 2. retrieval
+    ev = orchestrator.retrieve(plan)
+    timings.update({k: v for k, v in ev.timings.items() if k.endswith("_ms")})
+    trace["retrieval"] = {
+        "candidates": ev.candidates, "vector_available": ev.vector_available, "errors": ev.timings.get("strategy_errors", []),
+        "groups": [{"question": g.question, "best_rerank": round(g.best_rerank, 3), "coverage": round(g.coverage, 2), "rounds": g.rounds,
+                    "top": [{"title": h.title[:80], "url": h.url, "unit": h.unit_number, "rerank": round(h.rerank or 0, 3),
+                             "found_by": (h.signals or {}).get("found_by", [])[:3]} for h in g.hits[:5]]} for g in ev.groups]}
+    if not ev.plausible:
+        return _finish(_abstain(plan, ev, "no relevant evidence retrieved"), question, timings, t0, user_id, trace)
 
-    queries = qmod.search_queries(a)
-    r = search.retrieve(a, queries)
-    timings.update(r.timings)
-    if not r.confident and not a.planner and llm.enabled():
-        # second pass: let the planner fix spelling / rephrase (e.g. "ditributed system syllabus"), then search again
-        t = time.perf_counter()
-        qmod.apply_plan(a, qmod.plan(a, history))
-        timings["planner_ms"] = round((time.perf_counter() - t) * 1000, 1)
-        if a.search_queries:
-            queries = qmod.search_queries(a)
-            r2 = search.retrieve(a, queries)
-            timings["retrieval_retry_ms"] = r2.timings.get("retrieval_total_ms")
-            if r2.confident or (r2.hits and not r.hits):
-                r = r2
-    debug = {"queries": queries, "confident": r.confident, "top_score": round(r.top_score, 3), "coverage": round(r.coverage, 3),
-             "retrieval_cache": r.cache_hit, "planner": bool(a.planner)}
-
-    if not r.confident:
-        no_cue = not a.own_topics and not a.departments and not COLLEGE_CUES.search(question) and \
-            (a.planner or {}).get("topic") in ("non_college", None) and llm.enabled()
-        if no_cue and (a.planner or {}).get("topic") == "non_college":
-            try:
-                t = time.perf_counter()
-                txt, model = llm.generate(question, system=f"You help students of {settings.college_full_name}. This question is not about the "
-                                          f"college: answer briefly in {tx.LANGUAGE_NAMES.get(a.language, 'English')} and never state college-specific facts.",
-                                          temperature=0.4, max_tokens=700, deadline_s=20)
-                timings["generation_ms"] = round((time.perf_counter() - t) * 1000, 1)
-                res = _result(txt + "\n\n*General answer — not from official college sources.*", route="general", grounded=False, model=model, **debug)
-                return _finish(res, a, timings, t0, user_id)
-            except llm.LLMUnavailable:
-                pass
-        # Soft gate: plausible evidence goes to the model, which must answer only from it or reply NOT_IN_SOURCES
-        # (and every citation is validated). Refuse up front only when nothing relevant was retrieved.
-        plausible = bool(r.hits) and llm.enabled() and (r.coverage >= 0.34 or max((h.rerank or 0) for h in r.hits[:5]) >= 0.01)
-        if not plausible:
-            return _finish(_abstain(a, r.hits, r.reason, debug), a, timings, t0, user_id)
-        debug["soft_gate"] = True
-
-    evidence = r.hits
+    # 3. grounded composition
     t = time.perf_counter()
-    composed, model = gen.compose(a, evidence, history)
+    gen_result, passages, ctx_stats, err = gen.compose(plan, ev, history)
     timings["generation_ms"] = round((time.perf_counter() - t) * 1000, 1)
-    route = "rag"
-    if composed is not None and "NOT_IN_SOURCES" in composed:
-        return _finish(_abstain(a, evidence, "model found no support in the retrieved passages", debug), a, timings, t0, user_id)
-    if composed is None:
-        composed = gen.extractive(a, evidence)
+    trace["context"] = ctx_stats
+    trace["llm"] = {"model": getattr(gen_result, "model", None), "attempts": getattr(gen_result, "attempts", None) or getattr(err, "attempts", []),
+                    "error": getattr(err, "kind", None), "truncated": getattr(gen_result, "truncated", False)}
+    if gen_result is not None and "NOT_IN_SOURCES" in gen_result.text:
+        return _finish(_abstain(plan, ev, "model found no support in the retrieved passages"), question, timings, t0, user_id, trace)
+
+    route, note = "rag", ""
+    if gen_result is None:
+        composed = gen.extractive(plan, passages)
         route = "rag-extractive"
+        if err is not None and err.kind != "disabled":
+            note = f"\n\n*AI answer generation is temporarily unavailable ({err.user_message}), so these are direct excerpts from the official sources.*"
         if not composed:
-            return _finish(_abstain(a, evidence, "no extractable lines", debug), a, timings, t0, user_id)
+            return _finish(_abstain(plan, ev, "no extractable lines"), question, timings, t0, user_id, trace)
+    else:
+        composed = gen.format_answer(gen_result.text)
+        if gen_result.truncated:
+            note = "\n\n*(The answer was cut short; ask a narrower question for the remaining details.)*"
+
+    # 4. validation
     t = time.perf_counter()
-    text_, cites, report = cit.validate(composed, evidence)
-    timings["citation_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    text_, cites, report = cit.validate(composed, passages)
+    timings["validation_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    covered = [any(c["chunk_id"] in {h.chunk_id for h in g.hits} for c in cites) for g in ev.groups]
+    report["subquestions_covered"] = f"{sum(covered)}/{len(covered)}"
+    trace["validation"] = report
     grounded = bool(cites)
     if not cites:
-        cites = [cit.citation_for(h, i) for i, h in enumerate({h.url: h for h in evidence[:3]}.values(), 1)]
-        text_ += "\n\n*The answer above could not be tied to specific passages; sources consulted are listed below.*"
-    res = _result(text_, cites, route=route, grounded=grounded, model=model, citation_report=report, **debug)
-    if route == "rag" and grounded and not a.is_followup and report["unsupported_numbers"] == 0:  # never cache fallback answers
+        cites = [cit.citation_for(h, i) for i, h in enumerate({h.url: h for h in passages[:3]}.values(), 1)]
+        text_ += "\n\n*The answer could not be tied to specific passages; the sources consulted are listed below.*"
+    status = "grounded" if grounded and all(covered) else ("partial" if grounded else "unverified")
+    res = _result(text_ + note, cites, route=route, grounded=grounded, evidence_status=status, model=getattr(gen_result, "model", None),
+                  language=plan.language)
+    if route == "rag" and grounded and report["unsupported_numbers"] == 0 and not plan.is_followup:
         cache.set_json("answer", akey, res, settings.cache_answer_ttl_s)
-    return _finish(res, a, timings, t0, user_id, citation_failures=report["invalid_markers"] + report["unsupported_numbers"])
+    return _finish(res, question, timings, t0, user_id, trace,
+                   citation_failures=report["invalid_markers"] + report["unsupported_numbers"] + report.get("unverified_quotes", 0))
 
 
-def _abstain(a: qmod.QueryAnalysis, related: list, reason: str, debug: dict) -> dict:
-    kind = gen.diagnose_missing(a)
-    topic = a.primary_topic
+def _abstain(plan: planner.Plan, ev, reason: str) -> dict:
+    extra = [t for q in plan.all_queries[:4] for t in re.findall(r"[a-z0-9]+", q.text.lower()) if len(t) > 3]
+    kind, urls = gen.diagnose_missing(plan.analysis, extra)
     lead = gen.MISSING_TEXT[kind].format(college=settings.college_name)
-    if topic in ("fees", "hod", "faculty") and kind == "not_retrieved":
-        lead += " I won't substitute information for a different category, department or person."
-    msg = lead + " Please confirm with the college office, or try adding the department, programme, semester or academic year."
+    msg = lead + " Please confirm with the college office if it is urgent."
     citations = []
-    for h in related[:3]:
+    for h in [h for h in ev.hits if h.chunk_id > 0][:3]:
         if h.url not in {c["source_url"] for c in citations}:
             citations.append(cit.citation_for(h, len(citations) + 1))
     if citations:
         msg += "\n\nThese official pages may be related (not verified as answering your question):"
-    return _result(msg, citations, route="abstain", grounded=False, missing=kind, reason=reason, related_only=True, **debug)
+    return _result(msg, citations, route="abstain", grounded=False, evidence_status=kind, missing=kind, reason=reason,
+                   related_only=True, pending_documents=urls)
 
 
-def _finish(res: dict, a: qmod.QueryAnalysis, timings: dict, t0: float, user_id: int | None, cache_hit: bool = False,
+def _finish(res: dict, question: str, timings: dict, t0: float, user_id: int | None, trace: dict, cache_hit: bool = False,
             citation_failures: int = 0) -> dict:
     total = round((time.perf_counter() - t0) * 1000)
     timings["total_ms"] = total
     res["meta"]["timings"] = timings
-    res["meta"]["language"] = a.language
+    trace["route"] = res["meta"].get("route")
+    trace["evidence_status"] = res["meta"].get("evidence_status")
     try:
         with session_scope() as s:
-            s.add(QueryLog(user_id=user_id, question=a.original[:2000], route=res["meta"].get("route", "?"),
+            s.add(QueryLog(user_id=user_id, question=question[:2000], route=res["meta"].get("route", "?"),
                            grounded=bool(res["meta"].get("grounded")), cache_hit=cache_hit, citation_count=len(res["citations"]),
-                           citation_failures=citation_failures, timings=timings, total_ms=total))
+                           citation_failures=citation_failures, timings=timings, total_ms=total, trace=trace))
     except Exception:
         LOG.exception("query log failed")
+    res["trace"] = trace
     return res

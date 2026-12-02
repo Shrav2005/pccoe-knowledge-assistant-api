@@ -49,15 +49,31 @@ def ocr_image(image_bytes: bytes) -> tuple[str, float | None]:
     scores = getattr(result, "scores", None)
     if boxes is None or txts is None or len(txts) == 0:
         return "", None
-    items = sorted(zip(boxes, txts, scores), key=lambda x: (round(float(np.mean([p[1] for p in x[0]])) / 18), float(np.min([p[0] for p in x[0]]))))
-    lines: list[list[str]] = []
-    last_row = None
-    for box, txt, _ in items:
-        row = round(float(np.mean([p[1] for p in box])) / 18)
-        if last_row is None or row != last_row:
+    # Rebuild the layout: boxes on the same row form a line; a large horizontal gap between boxes is a table column
+    # boundary and becomes " | ", so scanned tables (fee structures, timetables) keep row/column relationships.
+    rows_ = []
+    for box, txt in zip(boxes, txts):
+        xs, ys = [p[0] for p in box], [p[1] for p in box]
+        rows_.append((float(np.mean(ys)), float(min(xs)), float(max(xs)), float(max(ys) - min(ys)), str(txt)))
+    rows_.sort(key=lambda r: (r[0], r[1]))
+    median_h = float(np.median([r[3] for r in rows_])) or 12.0
+    lines: list[list[tuple[float, float, str]]] = []
+    current_y = None
+    for y, x0, x1, _h, txt in rows_:
+        if current_y is None or abs(y - current_y) > median_h * 0.6:
             lines.append([])
-            last_row = row
-        lines[-1].append(str(txt))
-    text = "\n".join(" ".join(l) for l in lines)
+            current_y = y
+        lines[-1].append((x0, x1, txt))
+    out_lines = []
+    for ln in lines:
+        ln.sort()
+        parts, prev_end = [], None
+        for x0, x1, txt in ln:
+            if prev_end is not None:
+                parts.append(" | " if x0 - prev_end > median_h * 2.5 else " ")
+            parts.append(txt)
+            prev_end = x1
+        out_lines.append("".join(parts))
+    text = "\n".join(out_lines)
     conf = float(np.mean([float(s) for s in scores])) if len(scores) else None
     return text, conf

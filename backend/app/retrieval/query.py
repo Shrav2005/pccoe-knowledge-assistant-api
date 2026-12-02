@@ -124,7 +124,7 @@ def analyze(question: str, history: list[str]) -> QueryAnalysis:
         a.academic_years = a.academic_years or tx.find_academic_years(previous)
     if "hostel" in a.topics and "fees" in a.topics and "hostel" not in a.fee_subtypes:
         a.fee_subtypes.append("hostel")
-    a.clarification = _clarify(a)
+    a.clarification = None  # ambiguity is judged by the query planner (LLM), not by hand-written rules
     return a
 
 

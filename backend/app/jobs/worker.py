@@ -114,17 +114,30 @@ def lane_loop(lane: str) -> None:
 
 
 def scheduler_loop() -> None:
-    """Safe scheduled incremental sync: only after at least one crawl has completed, never on startup."""
-    while not STOP.wait(600):
-        if settings.crawl_interval_hours <= 0:
-            continue
+    """Every 5 minutes: queue OCR whenever scanned pages are waiting (no manual trigger or restart needed), refresh the
+    corpus vocabulary used for spelling correction, and queue the periodic incremental sync (never on startup)."""
+    last_lexicon = 0.0
+    while not STOP.wait(300):
         try:
             with session_scope() as s:
-                last = s.scalar(text("SELECT max(finished_at) FROM jobs WHERE job_type='crawl' AND status='succeeded'"))
-            if last and dt.datetime.now(dt.timezone.utc) - last > dt.timedelta(hours=settings.crawl_interval_hours):
-                jid, created = queue.enqueue("crawl", {"resync": True}, trigger="scheduled")
+                waiting = s.scalar(text("SELECT count(*) FROM document_units WHERE status='needs_ocr'")) or 0
+            if waiting and settings.ocr_enabled:
+                jid, created = queue.enqueue("ocr", {"workers": 1}, trigger="scheduled")
                 if created:
-                    LOG.info("scheduled incremental sync queued as job %s", jid)
+                    LOG.info("%d scanned pages waiting: OCR job %s queued", waiting, jid)
+            if time.time() - last_lexicon > 3600:
+                from app.retrieval.lexicon import refresh_lexicon
+
+                n = refresh_lexicon()
+                last_lexicon = time.time()
+                LOG.info("corpus lexicon refreshed (%d words)", n)
+            if settings.crawl_interval_hours > 0:
+                with session_scope() as s:
+                    last = s.scalar(text("SELECT max(finished_at) FROM jobs WHERE job_type='crawl' AND status='succeeded'"))
+                if last and dt.datetime.now(dt.timezone.utc) - last > dt.timedelta(hours=settings.crawl_interval_hours):
+                    jid, created = queue.enqueue("crawl", {"resync": True}, trigger="scheduled")
+                    if created:
+                        LOG.info("scheduled incremental sync queued as job %s", jid)
         except Exception:
             LOG.exception("scheduler error")
 

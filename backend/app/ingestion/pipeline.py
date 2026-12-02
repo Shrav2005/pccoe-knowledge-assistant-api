@@ -311,7 +311,11 @@ def embed_pending(document_id: int | None = None, limit: int = 100000, batch: in
                                                                                   Chunk.level == "child")
             if document_id is not None:
                 q = q.where(Chunk.document_id == document_id)
-            rows = s.execute(q.order_by(Chunk.id).limit(batch)).all()
+            # student-facing material first; large archives (finance, accreditation reports, magazines) last
+            priority = text("CASE WHEN chunks.category IN ('fees','rules','exams','calendar','admissions','syllabus','notices','scholarship',"
+                            "'faculty','hostel','contact','placements','programs','about') THEN 0 "
+                            "WHEN chunks.category IN ('finance','accreditation','research','events') THEN 2 ELSE 1 END")
+            rows = s.execute(q.order_by(priority, Chunk.id).limit(batch)).all()
         if not rows:
             break
         texts = [f"{r.title}\n{r.heading}\n{r.content}"[:4000] for r in rows]
@@ -351,6 +355,23 @@ def invalidate_model_mismatch() -> int:
 
 # ---------------------------------------------------------------- entry points
 
+def verify_searchable(document_id: int) -> bool:
+    """Retrieval check: a distinctive phrase from the document must be found by full-text search. Marks the source verified."""
+    with session_scope() as s:
+        row = s.execute(text("SELECT c.content FROM chunks c WHERE c.document_id=:d AND c.level='child' AND length(c.content) > 80 "
+                             "ORDER BY c.chunk_index LIMIT 1"), {"d": document_id}).first()
+        if not row:
+            return False
+        words = re.findall(r"[A-Za-z]{5,}", row[0])[:6]
+        if len(words) < 2:
+            return False
+        found = s.scalar(text("SELECT count(*) FROM chunks c WHERE c.document_id=:d AND c.tsv @@ plainto_tsquery('english', :q)"),
+                         {"d": document_id, "q": " ".join(words)}) or 0
+        s.execute(text("UPDATE sources SET indexing_status=:st WHERE id=(SELECT source_id FROM documents WHERE id=:d)"),
+                  {"st": "verified" if found else "verify_failed", "d": document_id})
+        return bool(found)
+
+
 def finalize_document(document_id: int, embed: bool = True) -> dict:
     """Rebuild chunks + entities for a document, embed new chunks, update statuses and bump the KB version."""
     with session_scope() as s:
@@ -369,6 +390,7 @@ def finalize_document(document_id: int, embed: bool = True) -> dict:
                                         "empty": "empty"}.get(doc.processing_status, doc.processing_status)
             source.indexing_status = "indexed" if n_chunks else ("awaiting_ocr" if doc.processing_status == "awaiting_ocr" else "no_text")
             source.status = "indexed" if n_chunks else "parsed"
+    stats["verified"] = verify_searchable(document_id)
     if embed:
         stats.update(embed_pending(document_id=document_id))
     if stats.get("created") or stats.get("removed"):

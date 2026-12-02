@@ -1,0 +1,172 @@
+"""Answering pipeline with a (mocked) model: query generation, decomposition, clarification, failure modes, strategy outages,
+and the scanned-PDF -> OCR -> chunk -> index -> answer flow."""
+import io
+
+import pymupdf
+import pytest
+from sqlalchemy import select, text
+
+from app.answer import service
+from app.db.models import DocumentUnit, Source
+from app.db.session import session_scope
+from app.ingestion import ocr, parsers, pipeline
+from app.jobs import queue, tasks
+from app.providers import llm
+from app.retrieval import search
+from tests.test_retrieval_api import corpus  # noqa: F401  (fixture reuse)
+
+
+def plan_json(question, subqs, answer_type="rule", clar=False):
+    return {"normalized": question, "language": "en", "intent": question, "answer_type": answer_type,
+            "complexity": "complex" if len(subqs) > 1 else "simple",
+            "entities": {"persons": [], "departments": [], "programmes": [], "document_types": [], "years": [], "identifiers": []},
+            "needs_clarification": clar, "clarification": "Which fee do you mean?" if clar else "",
+            "subquestions": [{"question": q, "queries": [{"text": t, "type": ty} for t, ty in qs]} for q, qs in subqs],
+            "backup_queries": []}
+
+
+@pytest.fixture()
+def model(monkeypatch):
+    """A fake Gemini: the planner returns the JSON set by the test; the composer returns the configured answer or error."""
+    state = {"plan": None, "answer": "Students need 75 percent attendance [1].", "error": None}
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    monkeypatch.setattr(llm, "generate_json", lambda *a, **k: state["plan"])
+
+    def fake_full(prompt, **kw):
+        if state["error"]:
+            raise llm.LLMUnavailable("simulated", state["error"])
+        return llm.Generation(state["answer"], "mock-model", "STOP", False, [{"model": "mock-model", "kind": "ok"}])
+
+    monkeypatch.setattr(llm, "generate_full", fake_full)
+    return state
+
+
+def test_generated_queries_and_decomposition(corpus, model):
+    model["plan"] = plan_json("attendance rules and appeals", [
+        ("What is the minimum attendance requirement?", [("minimum attendance percentage", "semantic"),
+                                                         ("attendance eligibility end semester examination", "section")]),
+        ("How can results be appealed?", [("grievances about results appeal Controller of Examinations", "semantic")])])
+    model["answer"] = "Minimum attendance is 75 percent [1]. Result grievances go to the Controller of Examinations within 15 days [2]."
+    res = service.answer("attendnce rules and how to appeal results?")
+    tr = res["trace"]
+    assert tr["plan"]["source"] == "llm" and len(tr["plan"]["subquestions"]) == 2
+    tops = [g["top"][0]["unit"] for g in tr["retrieval"]["groups"]]
+    assert tops == [20, 40]  # each sub-question found its own page
+    assert res["meta"]["route"] == "rag" and res["meta"]["evidence_status"] == "grounded"
+    assert {c["page"] for c in res["citations"]} == {20, 40}
+    assert tr["validation"]["subquestions_covered"] == "2/2"
+
+
+def test_clarification_comes_from_planner(corpus, model):
+    model["plan"] = plan_json("what is the fee", [("fee", [("fee", "keyword")])], clar=True)
+    res = service.answer("what is the fee")
+    assert res["meta"]["route"] == "clarify" and "Which fee" in res["answer"]
+
+
+@pytest.mark.parametrize("kind,phrase", [("quota_exhausted", "quota"), ("timeout", "timed out"), ("empty", "empty")])
+def test_generation_failures_fall_back_to_cited_excerpts(corpus, model, kind, phrase):
+    model["plan"] = plan_json("minimum attendance", [("minimum attendance", [("minimum attendance percentage", "semantic")])])
+    model["error"] = kind
+    res = service.answer(f"minimum attendance requirement ({kind})")
+    assert res["meta"]["route"] == "rag-extractive" and res["citations"]
+    assert phrase in res["answer"] and res["trace"]["llm"]["error"] == kind
+
+
+def test_planner_failure_uses_deterministic_queries(corpus, monkeypatch):
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+
+    def boom(*a, **k):
+        raise llm.LLMUnavailable("down", "unavailable")
+
+    monkeypatch.setattr(llm, "generate_json", boom)
+    monkeypatch.setattr(llm, "generate_full", boom)
+    res = service.answer("minimum attendance requirement for exams")
+    assert res["trace"]["plan"]["source"] == "fallback" and res["citations"]
+
+
+def test_vector_outage_keeps_answering(corpus, monkeypatch):
+    def down(*a, **k):
+        raise RuntimeError("vector index unavailable")
+
+    monkeypatch.setattr(search, "vector", down)
+    res = service.answer("minimum attendance percentage for the end semester examination")
+    assert res["citations"] and res["trace"]["retrieval"]["vector_available"] is False
+
+
+def test_unknown_information_is_admitted(corpus, model):
+    model["plan"] = plan_json("canteen menu prices", [("canteen menu prices", [("canteen menu price list", "semantic")])])
+    model["answer"] = "NOT_IN_SOURCES"
+    res = service.answer("What is the canteen menu price list?")
+    assert res["meta"]["route"] == "abstain" and "couldn" in res["answer"].lower()
+
+
+def test_quote_verification(corpus, model):
+    model["plan"] = plan_json("minimum attendance", [("minimum attendance", [("minimum attendance percentage", "semantic")])])
+    model["answer"] = 'The rule says "students must attend every single lecture without exception" [1].'
+    res = service.answer("quote the attendance rule")
+    assert res["trace"]["validation"]["unverified_quotes"] == 1
+
+
+# ---------------------------------------------------------------- scanned PDF -> OCR -> index -> answer
+
+def scanned_fee_pdf() -> bytes:
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1600, 700), "white")
+    d = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 40)
+    except OSError:
+        font = ImageFont.load_default(size=40)
+    lines = ["First Year B.Tech NRI Fee Structure 2026-27", "Category        Tuition Fee      Total",
+             "NRI                 450000           475000", "Payment by demand draft only"]
+    for i, ln in enumerate(lines):
+        d.text((60, 60 + i * 120), ln, fill="black", font=font)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    doc = pymupdf.open()
+    pg = doc.new_page(width=800, height=350)
+    pg.insert_image(pg.rect, stream=buf.getvalue())
+    return doc.tobytes()
+
+
+def test_scanned_pdf_is_ocrd_indexed_and_answerable(clean_db):
+    if not ocr.available():
+        pytest.skip("OCR engine not installed")
+    data = scanned_fee_pdf()
+    url = "https://www.pccoepune.com/pdf/fee-structure-2026-27/First-Year-NRI-test.pdf"
+    parsed = parsers.parse("pdf", data, url)
+    assert parsed.units[0].status == "needs_ocr"
+    with session_scope() as s:
+        src = Source(url=url, domain="www.pccoepune.com", status="parsed")
+        s.add(src)
+        s.flush()
+        doc = pipeline.upsert_document(s, src, parsed, data=data, fmt="pdf", storage_path=pipeline.store_file(src, data, "pdf"),
+                                       rendered_path=None)
+        doc_id = doc.id
+    pipeline.finalize_document(doc_id)
+    before = service.answer("NRI fee structure first year 2026-27")
+    assert before["meta"]["route"] == "abstain" and before["meta"]["missing"] in ("ocr_queued", "ocr_running")
+    tasks.ocr_document(doc_id)  # exactly what the OCR worker runs
+    with session_scope() as s:
+        unit = s.scalar(select(DocumentUnit).where(DocumentUnit.document_id == doc_id))
+        assert unit.status in ("extracted", "low_confidence") and "450000" in unit.text.replace(",", "")
+        assert s.scalar(text("SELECT indexing_status FROM sources WHERE url=:u"), {"u": url}) == "verified"
+        assert s.scalar(text("SELECT count(*) FROM chunks WHERE document_id=:d"), {"d": doc_id}) > 0
+    pipeline.embed_pending(document_id=doc_id)
+    after = service.answer("NRI fee structure first year 2026-27")
+    assert after["meta"]["route"] == "rag-extractive" and after["citations"][0]["page"] == 1
+    assert "450000" in after["answer"].replace(",", "")
+
+
+def test_corrupt_pdf_is_rejected_cleanly():
+    with pytest.raises(Exception):
+        parsers.parse("pdf", b"%PDF-1.4 this is not really a pdf", "https://x/broken.pdf")
+
+
+def test_interrupted_jobs_are_recovered(clean_db):
+    jid, _ = queue.enqueue("ocr", {})
+    job = queue.claim("background")
+    assert job.id == jid and queue.control_state(jid) == "running"
+    assert queue.recover_stale(minutes=0) >= 1  # worker restart
+    assert queue.control_state(jid) == "queued"

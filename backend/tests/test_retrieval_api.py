@@ -127,22 +127,17 @@ def test_citation_validation_flags_unsupported_numbers(corpus):
     assert "not verified" in text_ and "[9]" not in text_
 
 
-def test_answer_service_routes(corpus, monkeypatch):
+def test_answer_pipeline_without_model(corpus):
+    """No LLM configured: deterministic query generation, role records as evidence, cited extractive answers."""
     assert service.answer("hi")["meta"]["route"] == "small-talk"
-    assert service.answer("what is the fee")["meta"]["route"] == "clarify"
     res = service.answer("Who is the HOD of Mechanical Engineering?")
-    assert res["meta"]["route"] == "verified-role" and "P. R. Kale" in res["answer"] and "Patil" not in res["answer"] and "Academic Council" in res["answer"]
+    lines = res["answer"].splitlines()
+    assert res["meta"]["route"] == "rag-extractive" and "P. R. Kale" in lines[2]  # the official role record is quoted first
+    assert res["trace"]["plan"]["source"] == "fallback" and res["trace"]["plan"]["subquestions"][0]["queries"]
     follow = service.answer("and computer?", ["Who is the HOD of Mechanical Engineering?"])
     assert "Patil" in follow["answer"]
-    # without a model: extractive, still cited
     res = service.answer("What is the minimum attendance requirement?")
-    assert res["meta"]["route"] == "rag-extractive" and res["citations"][0]["page"] == 20
-    assert res["citations"][0]["url"].endswith("#page=20")
-    # with a (mocked) model
-    monkeypatch.setattr(llm, "enabled", lambda: True)
-    monkeypatch.setattr(llm, "generate", lambda *a, **k: ("Students need **75%** attendance per course (clause 6.3) [1].", "mock"))
-    res = service.answer("attendance rule for exam eligibility?")
-    assert res["meta"]["route"] == "rag" and res["meta"]["grounded"] and res["citations"][0]["location"] == "Page 20"
+    assert res["citations"][0]["page"] == 20 and res["citations"][0]["url"].endswith("#page=20")
 
 
 def test_abstains_and_explains_when_not_indexed(corpus):

@@ -172,7 +172,9 @@ class DocumentUnit(Base):
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     extraction_method: Mapped[str] = mapped_column(String(20), default="text")  # text | ocr | text+ocr | rendered | empty
     ocr_confidence: Mapped[float | None] = mapped_column(Float)
-    status: Mapped[str] = mapped_column(String(20), default="extracted")  # extracted | empty | failed | low_confidence
+    status: Mapped[str] = mapped_column(String(20), default="extracted")  # extracted | empty | failed | low_confidence | needs_ocr
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
     document: Mapped[Document] = relationship(back_populates="units")
     __table_args__ = (UniqueConstraint("document_id", "unit_type", "unit_number"),)
 
@@ -237,6 +239,13 @@ class BoilerplateBlock(Base):
     sample: Mapped[str] = mapped_column(Text, default="")
     doc_count: Mapped[int] = mapped_column(Integer, default=0)
     doc_ids: Mapped[list] = mapped_column(JSONB, default=list)
+
+
+class LexiconWord(Base):
+    """Vocabulary learned from the indexed corpus; used for corpus-aware spelling correction."""
+    __tablename__ = "lexicon"
+    word: Mapped[str] = mapped_column(String(80), primary_key=True)
+    ndoc: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class FacultyRole(Base):
@@ -305,6 +314,7 @@ class QueryLog(Base):
     citation_failures: Mapped[int] = mapped_column(Integer, default=0)
     timings: Mapped[dict] = mapped_column(JSONB, default=dict)
     total_ms: Mapped[int] = mapped_column(Integer, default=0)
+    trace: Mapped[dict] = mapped_column(JSONB, default=dict)  # per-question diagnostics (admin only)
     created_at: Mapped[dt.datetime] = mapped_column(TS, default=now, index=True)
 
 

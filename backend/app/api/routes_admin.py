@@ -189,9 +189,61 @@ def evaluations(db: Session = Depends(get_db)):
 
 @router.get("/queries")
 def recent_queries(db: Session = Depends(get_db)):
-    rows = _q(db, "SELECT question, route, grounded, cache_hit, citation_count, citation_failures, total_ms, created_at FROM query_logs "
-                  "ORDER BY id DESC LIMIT 100").mappings().all()
+    rows = _q(db, "SELECT id, question, route, grounded, cache_hit, citation_count, citation_failures, total_ms, created_at, "
+                  "trace->>'evidence_status' AS evidence_status FROM query_logs ORDER BY id DESC LIMIT 100").mappings().all()
     return [dict(r) for r in rows]
+
+
+@router.get("/queries/{query_id}")
+def query_trace(query_id: int, db: Session = Depends(get_db)):
+    """Full per-question diagnostics: interpretation, generated queries, retrieval per sub-question, LLM attempts, validation."""
+    row = _q(db, "SELECT id, question, route, total_ms, timings, trace, created_at FROM query_logs WHERE id=:i", i=query_id).mappings().first()
+    if not row:
+        raise HTTPException(404, "Query not found")
+    return dict(row)
+
+
+STAGE_SQL = """
+CASE
+  WHEN d.id IS NULL THEN 'not_downloaded'
+  WHEN EXISTS (SELECT 1 FROM document_units u WHERE u.document_id=d.id AND u.status='needs_ocr') THEN
+       CASE WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.job_type='ocr' AND j.status='running') THEN 'ocr_processing' ELSE 'ocr_queued' END
+  WHEN d.processing_status IN ('empty') THEN 'no_text'
+  WHEN EXISTS (SELECT 1 FROM document_units u WHERE u.document_id=d.id AND u.status='failed') AND d.processing_status <> 'indexed' THEN 'extraction_failed'
+  WHEN NOT EXISTS (SELECT 1 FROM chunks c WHERE c.document_id=d.id) THEN 'chunking_pending'
+  WHEN EXISTS (SELECT 1 FROM chunks c WHERE c.document_id=d.id AND c.level='child' AND c.embedding_status<>'done') THEN 'indexing_pending'
+  WHEN EXISTS (SELECT 1 FROM document_units u WHERE u.document_id=d.id AND u.status='low_confidence') THEN 'review_required'
+  WHEN s.indexing_status = 'verified' THEN 'verified'
+  ELSE 'indexed'
+END"""
+
+
+@router.get("/pipeline")
+def pipeline_status(stage: str = "", fmt: str = "", limit: int = 50, db: Session = Depends(get_db)):
+    """Document-processing pipeline: how many documents are at each stage, and which ones (with reasons)."""
+    base = f"SELECT d.id AS document_id, s.id AS source_id, s.url, d.file_format, d.title, {STAGE_SQL} AS stage, d.expected_units, "            f"d.extracted_units, d.ocr_status, d.error, s.failure_reason, greatest(d.processed_at, s.last_fetched_at) AS updated_at "            f"FROM sources s LEFT JOIN documents d ON d.source_id = s.id WHERE s.status NOT IN ('excluded','pending','discovered','fetching')"
+    counts = dict(_q(db, f"SELECT stage, count(*) FROM ({base}) t GROUP BY stage").all())
+    where, params = ["1=1"], {"limit": max(1, min(limit, 200))}
+    if stage:
+        where.append("stage = :stage")
+        params["stage"] = stage
+    if fmt:
+        where.append("file_format = :fmt")
+        params["fmt"] = fmt
+    docs = [dict(r) for r in _q(db, f"SELECT * FROM ({base}) t WHERE {' AND '.join(where)} ORDER BY updated_at DESC NULLS LAST LIMIT :limit",
+                                **params).mappings()]
+    ocr = _q(db, "SELECT count(*) FILTER (WHERE status='needs_ocr') queued, count(*) FILTER (WHERE extraction_method LIKE '%ocr%') done, "
+                 "count(*) FILTER (WHERE status='failed' AND extraction_method LIKE '%ocr%') failed, "
+                 "count(*) FILTER (WHERE status='low_confidence') low_confidence FROM document_units").mappings().one()
+    last_ocr = _q(db, "SELECT id, status, started_at, finished_at, heartbeat_at, progress FROM jobs WHERE job_type='ocr' ORDER BY id DESC LIMIT 1").mappings().first()
+    last_worker = _q(db, "SELECT max(heartbeat_at) FROM jobs").scalar()
+    failures = [dict(r) for r in _q(db, "SELECT u.document_id, u.unit_number, left(u.error, 200) AS error, u.attempts FROM document_units u "
+                                        "WHERE u.status='failed' AND u.error IS NOT NULL ORDER BY u.id DESC LIMIT 20").mappings()]
+    pdfs = _q(db, "SELECT count(*) total, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM document_units u WHERE u.document_id=d.id "
+                  "AND u.extraction_method LIKE '%ocr%' OR u.document_id=d.id AND u.status='needs_ocr')) scanned FROM documents d "
+                  "WHERE d.file_format='pdf'").mappings().one()
+    return {"stages": counts, "ocr_pages": dict(ocr), "pdfs": dict(pdfs), "last_ocr_job": dict(last_ocr) if last_ocr else None,
+            "last_worker_heartbeat": last_worker, "recent_failures": failures, "documents": docs}
 
 
 # ---------------------------------------------------------------- upload
