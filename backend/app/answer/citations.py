@@ -66,7 +66,13 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
             citations.append(citation_for(h, key_map[key]))
         old_to_new[k] = key_map[key]
 
-    # numeric support check, sentence by sentence
+    # numeric support check, sentence by sentence. Today's date and the current/previous academic year are given to the
+    # model by the prompt (e.g. "2026-27 data is not published yet"), so they are supported without a passage.
+    from app.retrieval.planner import academic_calendar
+
+    calendar = {_norm_num(x) for x in re.findall(r"\d+", " ".join(academic_calendar()))}
+    calendar |= {y[:4] for y in calendar if len(y) == 4} | {str(int(y) + 1) for y in calendar if len(y) == 4}
+
     def check_sentence(sentence: str) -> str:
         refs = [int(n) for m in MARKER.finditer(sentence) for n in re.findall(r"\d+", m.group(1))]
         refs = [r for r in refs if 1 <= r <= len(evidence)]
@@ -83,7 +89,7 @@ def validate(answer: str, evidence: list[Hit]) -> tuple[str, list[dict], dict]:
         pool_digits = re.sub(r"[^\d]", "", pool)
         rounded = _rounded_forms(pool_nums)
         missing = [n for n in nums if n not in pool_nums and n.replace(".", "").replace("%", "") not in pool_digits
-                   and n.rstrip("%") not in rounded]
+                   and n.rstrip("%") not in rounded and n not in calendar]
         if missing:
             report["unsupported_numbers"] += len(missing)
             report["details"].append({"numbers": missing[:5], "refs": refs[:6], "sentence": sentence[:160]})

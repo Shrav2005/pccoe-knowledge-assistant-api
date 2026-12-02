@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 20
     llm_deadline_s: float = 25           # answer generation: after this the extractive (cited excerpts) answer is used
     planner_deadline_s: float = 6        # query planning: after this the keyword planner is used
+    planner_deadline_multilingual_s: float = 15  # Hindi / Marathi / Hinglish need the LLM plan to translate
 
     # --- cache
     cache_enabled: bool = True

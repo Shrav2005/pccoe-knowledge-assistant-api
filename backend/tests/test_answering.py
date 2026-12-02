@@ -259,3 +259,17 @@ def test_relative_year_is_resolved_without_the_ai_planner(monkeypatch):
     _, cur, prev = planner.academic_calendar()
     assert planner.build_plan("mechanical cha last year cutoff kiti hota?", []).academic_years == [prev]
     assert planner.build_plan("is saal ki fees kitni hai", []).academic_years == [cur]
+
+
+def test_current_academic_year_note_is_not_flagged_but_invented_numbers_are():
+    from app.answer.citations import validate
+    from app.retrieval import planner
+    from app.retrieval.search import Hit
+    _, cur, _ = planner.academic_calendar()
+    h = Hit(chunk_id=1, document_id=1, title="Cutoff 2025-26", url="https://x/c.pdf", heading="", section_ref="",
+            content="OPEN / GOPENS - Computer - Round-1: 3584 (98.93)", unit_type="page", unit_number=1, category="",
+            departments=[], academic_years=["2025-26"], semesters=[], file_format="pdf", meta={})
+    ok, _, rep = validate(f"Round-1 cutoff is 3584 [1]. Data for {cur} is not published yet [1].", [h])
+    assert rep["unsupported_numbers"] == 0 and "not verified" not in ok
+    _, _, rep = validate("Round-1 cutoff is 4123 [1].", [h])
+    assert rep["unsupported_numbers"] == 1

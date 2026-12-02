@@ -68,7 +68,10 @@ def correct(text_: str) -> dict[str, str]:
     if not vocab:
         return {}
     fixes: dict[str, str] = {}
-    candidates = [w for w in re.findall(r"[a-z][a-z\-]+", text_.lower()) if WORD.match(w) and w not in vocab and len(w) >= 4]
+    from app.knowledge.taxonomy import STOPWORDS  # Hinglish / Romanised-Marathi words are not English typos (mala -> malay)
+
+    candidates = [w for w in re.findall(r"[a-z][a-z\-]+", text_.lower())
+                  if WORD.match(w) and w not in vocab and w not in STOPWORDS and len(w) >= 4]
     if not candidates:
         return fixes
     with session_scope() as s:

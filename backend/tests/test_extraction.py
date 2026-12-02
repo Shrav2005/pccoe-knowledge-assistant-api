@@ -227,3 +227,23 @@ def test_junk_document_titles_fall_back_to_file_name():
     assert choose_title("Untitled", url) == choose_title("", url)
     assert choose_title("Microsoft Word - Fee Structure 2026-27.docx", url) == "Fee Structure 2026-27"
     assert choose_title("FY B.Tech Cutoff A.Y.2025-26.xlsx", url) == "FY B.Tech Cutoff A.Y.2025-26"
+
+
+@pytest.mark.parametrize("question,lang", [
+    ("mala fees che vicharyache hote konla contact karu?", "romanised-mr"),
+    ("IT branch cha TFWS cutoff kiti hota", "romanised-mr"),
+    ("hostel fee kitni hai", "hinglish"),
+    ("admission process kya hai", "hinglish"),
+    ("मला एम.टेक करता-करता नोकरी पण करता येईल का?", "mr"),
+    ("मुझे हॉस्टल की फीस बताइए", "hi"),
+    ("who is the principal", "en"),
+    ("is there a hostel", "en"),
+])
+def test_language_detection_tells_hindi_marathi_and_english_apart(question, lang):
+    assert tx.detect_language(question) == lang
+
+
+def test_hinglish_function_words_are_not_search_terms():
+    terms = tx.content_terms("mala fees che vicharyache hote konla contact karu?")
+    assert "fees" in terms and "contact" in terms
+    assert not {"mala", "che", "hote", "konla", "karu"} & set(terms)

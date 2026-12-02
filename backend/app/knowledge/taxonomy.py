@@ -136,6 +136,21 @@ kya hai hain kitni kitna kitne kaun kon kab kahan kaha kaise ka ki ke ko se me m
 chahiye milega milegi wala wali wale ye yeh vo woh aur bhi ho hota hoti kar karna karo sab
 kay aahe ahe kiti konte kuthe kasa kashi kase cha chi che la na madhye ani pan sang sanga mala amhala tumhi
 """.split())
+
+# Function words of Romanised Hindi (Hinglish) and Romanised Marathi: they carry no search meaning, must never be
+# "spell-corrected" into English corpus words, and their counts tell the two languages apart.
+HINGLISH_WORDS = set("""
+kya hai hain kitni kitna kitne kaun kahan kaise batao bataiye bataye chahiye mujhe muje humko hamko mera meri mere kyu kyun
+kyon nahi nahin nhi hoga hogi hoge sakte sakta sakti konsa kaunsa kisko kisne liye lie milega milegi wala wali wale karna
+karo karne aur bhi raha rahi rahe tha thi kuch koi agar toh matlab yaha yahan waha wahan abhi pehle baad
+""".split())
+MARATHI_ROMAN_WORDS = set("""
+kay aahe ahe aahet ahet kiti konte konta konti kuthe kuthla kuthli kasa kashi kase kevha kadhi mala amhala amhi tumhi
+tumhala majha maza mazha majhe maze tyacha tichi tyanchi hote asel aste karu kara karava karayche karaycha karaychi
+pahije havay hava havi konla konala sathi saathi sanga sangal sangu yeil yete yeto milel milte ani pan che cha chi chya
+madhye made nahi naahi vicharayche vicharyache vicharaycha vicharu kontya ithe tithe mhanje
+""".split())
+STOPWORDS |= HINGLISH_WORDS | MARATHI_ROMAN_WORDS
 DEVANAGARI_STOPWORDS = set("क्या है हैं कितनी कितना कितने कौन कब कहाँ कहां कैसे का की के को से में मैं हम आप बताओ बताइए चाहिए और भी काय आहे आहेत किती कोण कोणते कुठे कसा कशी कसे चा ची चे ला ना मध्ये आणि पण सांगा मला आम्हाला तुम्ही साठी".split())
 
 VOCABULARY = sorted(set("""
@@ -263,20 +278,29 @@ def translate_terms(text: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+MARATHI_DEVANAGARI = set("आहे आहेत काय कोण कोणते कोणता किती मध्ये च्या सांगा कुठे मला येईल करता पाहिजे हवे हवा तुम्ही आम्हाला "
+                         "कसे कसा साठी आणि पण होते असेल मिळेल करू करायचे विचारायचे नाही".split())
+HINDI_DEVANAGARI = set("है हैं क्या कौन कितनी कितना कितने कहाँ कहां कैसे मुझे चाहिए मैं में बताइए बताओ सकते सकता होगा नहीं "
+                       "और भी लिए मिलेगा मिलेगी वाला करना".split())
+
+
 def detect_language(text: str) -> str:
-    if len(re.findall(r"[\u0900-\u097F]", text)) > 2:
-        return "mr" if re.search(r"(आहे|काय|कोण|किती|मध्ये|च्या|सांगा|कुठे|आहेत)", text) else "hi"
-    t = f" {norm(text)} "
-    mr = len(re.findall(r" (aahe|ahe|kay|kiti|konte|kuthe|madhye|sanga|mala|tumhi|kasa|kashi) ", t))
-    hi = len(re.findall(r" (kya|hai|hain|kitni|kitna|kitne|kaun|kahan|kaise|batao|bataiye|chahiye|mein|ka|ki|ke|wala|kab) ", t))
-    if mr >= 2 and mr >= hi:
-        return "romanised-mr"
-    if hi >= 2:
-        return "hinglish"
+    """en | hi | mr | hinglish | romanised-mr, decided by counting each language's own function words."""
+    deva = re.findall(r"[ऀ-ॿ]+", text)
+    if len("".join(deva)) > 2:
+        mr = sum(w in MARATHI_DEVANAGARI for w in deva)
+        hi = sum(w in HINDI_DEVANAGARI for w in deva)
+        return "mr" if mr > hi else ("hi" if hi > mr else ("mr" if re.search(r"(आहे|येईल|मला|च्या)", text) else "hi"))
+    words = norm(text).split()
+    mr = sum(w in MARATHI_ROMAN_WORDS for w in words)
+    hi = sum(w in HINGLISH_WORDS for w in words)
+    if max(mr, hi) >= 2 or (max(mr, hi) == 1 and len(words) <= 4):
+        return "romanised-mr" if mr > hi else "hinglish"
     return "en"
 
 
-LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi", "hinglish": "Hinglish (Romanised Hindi)", "romanised-mr": "Romanised Marathi"}
+LANGUAGE_NAMES = {"en": "English", "hi": "Hindi written in Devanagari script (हिंदी), not in English letters",
+                  "mr": "Marathi written in Devanagari script (मराठी), not in English letters", "hinglish": "Hinglish (Romanised Hindi)", "romanised-mr": "Romanised Marathi"}
 
 
 def content_terms(text: str) -> list[str]:

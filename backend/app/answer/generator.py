@@ -36,9 +36,21 @@ Rules (follow strictly):
 6. Tables extracted by OCR (scanned documents) can have shifted or split columns. Before stating a table value, check it
    against totals printed in the same table (e.g. per-column "Total"/"Fees to be paid" rows); if the alignment of a value
    is uncertain, say so instead of guessing. Never compute new totals.
-7. Lead with the direct answer, then the supporting details. Use clean Markdown (short headings, bullets, numbered steps,
-   tables for comparisons or amounts by category). No raw HTML, no JSON, no repetition.
-8. Reply in {language}."""
+7. Format for a chat window that renders Markdown, so a student can scan it in seconds:
+   - Open with the direct answer in one or two plain sentences; bold only the key values or names in it (never a whole
+     sentence). No heading or label (such as "Direct answer:") before it, and never repeat the question as a heading.
+   - Then the details. Use a Markdown table whenever 3 or more values share the same attributes (fees by category,
+     cutoffs by category/round, dates by event, contacts by office, people by role). Otherwise use short bullets, one fact
+     per bullet, starting with a bold label ("- **Email:** ..."). Use numbered steps for procedures.
+   - At most two short "###" headings, only when the answer has clearly separate parts.
+   - In tables, write each value once, exactly as printed, and put the citation marker at the end of the row, not in
+     every cell. Never show the same value twice in different formats.
+   - No paragraph longer than three lines, no long italic or bracketed notes: put side remarks in a final
+     "**Note:**" line. No raw HTML, no JSON, no repetition, no filler.
+8. Reply in {language}. Hinglish means Hindi written in English letters the way students chat ("Girls hostel ki fees
+   **₹1,00,000** hai"); Romanised Marathi means Marathi in English letters ("Girls hostel chi fee **₹1,00,000** aahe").
+   For Hindi or Marathi use Devanagari script. In every language keep names, course and department names, codes and all
+   numbers exactly as printed, and write table headers and labels in the reply language."""
 
 # Writing guidance per answer type (prose guidance — never to be copied as literal labels into the answer).
 FORMAT_HINTS = {

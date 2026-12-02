@@ -223,12 +223,14 @@ def build_plan(question: str, history: list[str]) -> Plan:
     if llm.enabled():
         # Hard wall-clock cap: a plan normally takes ~2 s; when Gemini is overloaded the keyword planner answers instead of
         # making the user wait. A late LLM plan still finishes in the background and is cached for the next asker.
+        # Non-English questions get a longer wait: the LLM plan is what translates them into English search queries.
+        cap = settings.planner_deadline_s if a.language == "en" else settings.planner_deadline_multilingual_s
         fut = _POOL.submit(_llm_plan, question, history, corrections)
         try:
-            data = fut.result(timeout=settings.planner_deadline_s)
+            data = fut.result(timeout=cap)
             source = "llm"
         except FutureTimeout:
-            err = f"timeout: planner exceeded {settings.planner_deadline_s:g}s"
+            err = f"timeout: planner exceeded {cap:g}s"
             LOG.info("planner fallback (%s)", err)
         except llm.LLMUnavailable as exc:
             err = f"{exc.kind}: {exc}"
@@ -273,7 +275,10 @@ def build_plan(question: str, history: list[str]) -> Plan:
         output_format = data.get("output_format") if data.get("output_format") in {
             "direct", "table", "comparison", "list", "procedure", "timeline", "calculation"
         } else ("table" if re.search(r"\b(table|branch[- ]wise|category[- ]wise|matrix|distribution|compare|comparison)\b", question, re.I) else "direct")
-        plan = Plan(question, _clean_text(data.get("normalized")) or corrected, data.get("language") or a.language,
+        # reply language: the word-count detector is deterministic for Hindi/Marathi/Hinglish; the LLM can add a language
+        # the detector missed, but "mixed"/unknown labels never override it
+        lang = a.language if a.language != "en" else (data.get("language") if data.get("language") in tx.LANGUAGE_NAMES else "en")
+        plan = Plan(question, _clean_text(data.get("normalized")) or corrected, lang,
                     _clean_text(data.get("intent")), answer_type, complexity, ents, subs, backup, clar or None,
                     departments, a.semesters, years, a.is_followup, a.resolved, source, corrections, a,
                     constraints, output_format, bool(data.get("requires_table")) or output_format in ("table", "comparison"), err)
