@@ -159,9 +159,12 @@ def person(s, name: str, a: QueryAnalysis, k: int) -> list[int]:
     pat = name_pattern(name)
     if not pat:
         return []
+    # ILIKE on the longest name part lets the trigram index narrow candidates before the (slower) regex runs
+    parts = [re.sub(r"[^A-Za-z]", "", p) for p in re.split(r"[\s.]+", NAME_TITLES.sub(" ", name))]
+    anchor = max(parts, key=len)
     try:
-        rows = s.execute(text("SELECT c.id FROM chunks c WHERE c.level='child' AND c.content ~* :p "
-                              "ORDER BY length(c.content) LIMIT :k"), {"p": pat, "k": k}).all()
+        rows = s.execute(text("SELECT c.id FROM chunks c WHERE c.level='child' AND c.content ILIKE :like AND c.content ~* :p "
+                              "ORDER BY length(c.content) LIMIT :k"), {"like": f"%{anchor}%", "p": pat, "k": k}).all()
     except Exception as exc:
         LOG.warning("person search failed: %s", exc)
         s.rollback()
