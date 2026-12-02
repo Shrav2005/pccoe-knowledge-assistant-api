@@ -63,7 +63,7 @@ services:
   worker:
     <<: *app
     mem_limit: 2560m
-    cpus: 6          # leave CPU headroom for interactive answering in the api container (lower to 3 when traffic is high)
+    cpus: 4          # leave CPU headroom for interactive answering in the api container (lower to 3 when traffic is high)
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pccoe}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-pccoe}
       REDIS_URL: redis://redis:6379/0
