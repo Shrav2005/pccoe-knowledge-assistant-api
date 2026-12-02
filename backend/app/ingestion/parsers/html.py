@@ -5,7 +5,7 @@ import re
 
 from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, ProcessingInstruction, Tag
 
-from app.ingestion.types import Block, ParsedDocument, Unit
+from app.ingestion.types import strip_invisible, Block, ParsedDocument, Unit
 
 REMOVE_TAGS = ["script", "style", "noscript", "svg", "canvas", "iframe", "form", "button", "select", "input", "nav", "footer", "template"]
 BOILERPLATE = re.compile(r"(^|[\s_-])(nav|navbar|navigation|menu|mega-?menu|footer|breadcrumbs?|cookie|social|share|top-?bar|"
@@ -15,6 +15,7 @@ HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 
 def _clean(text: str) -> str:
+    text = strip_invisible(str(text) if text is not None else "")
     return re.sub(r"[ \t ​]+", " ", text).strip()
 
 

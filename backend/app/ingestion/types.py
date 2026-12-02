@@ -52,3 +52,11 @@ class ParsedDocument:
     @property
     def text(self) -> str:
         return "\n\n".join(u.text for u in self.units)
+
+
+_INVISIBLE = dict.fromkeys([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD, 0x180E], None)
+
+
+def strip_invisible(s: str) -> str:
+    """Remove zero-width / soft-hyphen characters that some PDF generators glue to every word (they break search)."""
+    return s.translate(_INVISIBLE) if s else s

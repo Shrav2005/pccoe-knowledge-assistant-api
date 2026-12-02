@@ -8,13 +8,14 @@ import statistics
 import pymupdf
 
 from app.core.config import settings
-from app.ingestion.types import Block, ParsedDocument, Unit
+from app.ingestion.types import strip_invisible, Block, ParsedDocument, Unit
 
 LOG = logging.getLogger("pccoe.pdf")
 pymupdf.TOOLS.mupdf_display_errors(False)
 
 
 def _clean(s: str) -> str:
+    s = strip_invisible(str(s) if s is not None else "")
     s = s.replace("­", "").replace("�", " ")
     return re.sub(r"[ \t ]+", " ", s).strip()
 

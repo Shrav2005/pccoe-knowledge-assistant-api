@@ -174,3 +174,13 @@ def test_role_extraction_requires_department():
     assert entities.extract_roles("Dr. A. B. Somebody, HOD", None) == []  # no department → not a verifiable HOD claim
     dept_page = entities.extract_roles("Dr. Ajay K. Gaikwad\nHead of Department", "Civil Engineering")
     assert dept_page and dept_page[0]["department"] == "Civil Engineering"
+
+
+def test_invisible_characters_are_stripped():
+    from app.ingestion.parsers.pdf import _clean as pdf_clean
+
+    zw = "​"
+    assert pdf_clean(f"{zw}Distributed{zw} Systems{zw}") == "Distributed Systems"
+    html = f"<html><body><h2>Course:{zw} Distributed{zw} Systems</h2><p>Code:{zw} BCER27PC01</p></body></html>".encode()
+    parsed = parsers.parse("html", html, "https://x/syllabus.php")
+    assert zw not in parsed.text and "Distributed Systems" in parsed.text

@@ -10,10 +10,11 @@ import tempfile
 from pathlib import Path
 
 from app.core.config import settings
-from app.ingestion.types import Block, ParsedDocument, Unit
+from app.ingestion.types import strip_invisible, Block, ParsedDocument, Unit
 
 
 def _clean(s: str) -> str:
+    s = strip_invisible(str(s) if s is not None else "")
     return re.sub(r"[ \t\u00a0]+", " ", str(s or "")).strip()
 
 
