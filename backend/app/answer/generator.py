@@ -52,6 +52,9 @@ FORMAT_HINTS = {
     "schedule": "Writing guidance: give academic year, programme, semester, exam/event and dates; say if the schedule is tentative.",
     "list": "Writing guidance: a grouped bullet list.",
     "procedure": "Writing guidance: numbered steps with the required documents and links as stated.",
+    "table": "Writing guidance: use a Markdown table when the passage contains structured rows and the question asks for "
+             "branch-wise, category-wise, comparative or matrix-style values. Keep every value tied to the source row and "
+             "column; do not infer or calculate a value unless the calculation is explicitly supported.",
 }
 
 

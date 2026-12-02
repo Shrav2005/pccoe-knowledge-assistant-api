@@ -171,7 +171,23 @@ def _select(sub_q: str, cand: list[Hit], plan: Plan, a, k: int) -> tuple[list[Hi
         h.rerank = scores[i] if scores else None
         base = 0.7 * h.rerank + 0.3 * h.rrf if scores else 0.5 * h.rrf + 0.5 * h.coverage
         entity_adj = (0.2 if h.meta.get("mentions_entity") else -0.6) if persons else 0.0
-        h.score = round(base + search.adjust(h, a) + (0.15 if h.meta.get("role_record") else 0.0) + entity_adj, 4)
+        metadata_text = " ".join(str(v) for v in (
+            h.title, h.heading, h.section_ref, h.category, h.meta.get("table_headers", [])
+        )).casefold()
+        entity_values = []
+        for values in plan.entities.values():
+            if isinstance(values, list):
+                entity_values.extend(str(v) for v in values if isinstance(v, str) and v)
+        constraints = plan.constraints if isinstance(plan.constraints, dict) else {}
+        for values in constraints.values():
+            if isinstance(values, list):
+                entity_values.extend(str(v) for v in values if isinstance(v, str) and v)
+            elif isinstance(values, str) and values:
+                entity_values.append(values)
+        entity_overlap = sum(bool(v and v.casefold() in metadata_text) for v in entity_values)
+        table_adj = 0.12 if plan.requires_table and h.meta.get("table") else (0.03 if h.meta.get("table") else 0.0)
+        h.score = round(base + search.adjust(h, a) + (0.15 if h.meta.get("role_record") else 0.0) + entity_adj
+                        + 0.04 * min(entity_overlap, 4) + table_adj, 4)
     pool.sort(key=lambda h: -h.score)
     out, per_doc = [], {}
     for h in pool:

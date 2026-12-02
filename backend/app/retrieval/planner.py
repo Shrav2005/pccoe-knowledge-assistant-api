@@ -67,6 +67,9 @@ class Plan:
     source: str                     # llm | fallback | cache
     corrections: dict
     analysis: QueryAnalysis
+    constraints: dict = field(default_factory=dict)
+    output_format: str = "direct"
+    requires_table: bool = False
     planner_error: str | None = None
     planner_ms: float = 0.0
 
@@ -78,6 +81,7 @@ class Plan:
         return {"normalized": self.normalized, "language": self.language, "intent": self.intent, "answer_type": self.answer_type,
                 "complexity": self.complexity, "entities": self.entities, "departments": self.departments,
                 "semesters": self.semesters, "academic_years": self.academic_years, "followup": self.is_followup,
+                "constraints": self.constraints, "output_format": self.output_format, "requires_table": self.requires_table,
                 "corrections": self.corrections, "source": self.source, "planner_error": self.planner_error,
                 "subquestions": [{"question": s.question, "queries": [{"text": q.text, "type": q.type} for q in s.queries]} for s in self.subquestions],
                 "backup": [q.text for q in self.backup]}
@@ -97,6 +101,9 @@ Return ONE JSON object:
  "intent": "short description of what the user wants",
  "answer_type": one of {answer_types},
  "entities": {{"persons": [], "departments": [], "programmes": [], "document_types": [], "years": [], "identifiers": [], "topics": []}},
+ "constraints": {{"categories": [], "time_period": "", "location": "", "category_or_status": "", "negations": [], "relationships": []}},
+ "output_format": "direct | table | comparison | list | procedure | timeline | calculation",
+ "requires_table": true or false,
  "needs_clarification": true only if the question is so ambiguous that searching would be guesswork,
  "clarification": "one short clarifying question, or empty",
  "complexity": "simple | profile | complex | multi",
@@ -217,12 +224,19 @@ def build_plan(question: str, history: list[str]) -> Plan:
         backup = [QuerySpec(_clean_text(b), "backup", 0, 0.8) for b in (data.get("backup_queries") or [])[:4] if _clean_text(b)]
         answer_type = data.get("answer_type") if data.get("answer_type") in ANSWER_TYPES else "general"
         clar = _clean_text(data.get("clarification")) if data.get("needs_clarification") else None
+        constraints = data.get("constraints") if isinstance(data.get("constraints"), dict) else {}
+        output_format = data.get("output_format") if data.get("output_format") in {
+            "direct", "table", "comparison", "list", "procedure", "timeline", "calculation"
+        } else ("table" if re.search(r"\b(table|branch[- ]wise|category[- ]wise|matrix|distribution|compare|comparison)\b", question, re.I) else "direct")
         plan = Plan(question, _clean_text(data.get("normalized")) or corrected, data.get("language") or a.language,
                     _clean_text(data.get("intent")), answer_type, complexity, ents, subs, backup, clar or None,
-                    departments, a.semesters, years, a.is_followup, a.resolved, source, corrections, a, err)
+                    departments, a.semesters, years, a.is_followup, a.resolved, source, corrections, a,
+                    constraints, output_format, bool(data.get("requires_table")) or output_format in ("table", "comparison"), err)
     else:
         subs = _fallback_subquestions(a, corrected)
+        table_like = bool(re.search(r"\b(table|branch[- ]wise|category[- ]wise|matrix|distribution|compare|comparison|all \w+s)\b", question, re.I))
         plan = Plan(question, corrected, a.language, "", "general", "simple", {}, subs, [], None,
-                    a.departments, a.semesters, a.academic_years, a.is_followup, a.resolved, source, corrections, a, err)
+                    a.departments, a.semesters, a.academic_years, a.is_followup, a.resolved, source, corrections, a,
+                    {}, "table" if table_like else "direct", table_like, err)
     plan.planner_ms = round((time.perf_counter() - t0) * 1000, 1)
     return plan

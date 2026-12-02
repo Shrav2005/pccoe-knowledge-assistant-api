@@ -237,7 +237,9 @@ def rebuild_chunks(s: Session, doc: Document) -> dict:
         if doc.academic_year and doc.academic_year not in years:
             years.append(doc.academic_year)
         sems = taxonomy.find_semesters(d.heading + " " + d.content)
-        meta = {"low_confidence": d.unit_number in low_conf} if d.unit_number in low_conf else {}
+        meta = dict(d.meta or {})
+        if d.unit_number in low_conf:
+            meta["low_confidence"] = True
         values = dict(chunk_index=i, level=d.level, unit_type=d.unit_type, unit_number=d.unit_number, title=doc.title,
                       heading=d.heading[:500], section_ref=(d.section_ref or "")[:80], url=doc.original_url, category=doc.category,
                       departments=[x[:80] for x in depts[:6]], academic_years=years[:6], semesters=sems[:8], meta=meta,

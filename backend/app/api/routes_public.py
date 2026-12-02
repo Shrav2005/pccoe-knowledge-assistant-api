@@ -204,13 +204,29 @@ def delete_conversation(cid: uuid.UUID, user: User = Depends(sec.current_user), 
 
 @router.get("/suggestions")
 def suggestions(db: Session = Depends(get_db)):
-    """Suggested questions, only for topics that actually have indexed content."""
-    have = {r[0] for r in db.execute(text("SELECT DISTINCT category FROM chunks WHERE level='child'"))}
-    pool = [("faculty", "Who is the HOD of Computer Engineering?"), ("admissions", "Explain the admission process"),
-            ("fees", "B.Tech fee structure for 2026-27"), ("hostel", "What are the hostel fees for girls?"),
-            ("calendar", "Show the academic calendar"), ("exams", "When do Semester VII examinations begin?"),
-            ("rules", "What is the attendance requirement?"), ("scholarship", "What scholarships are available?"),
-            ("placements", "Placement statistics for last year"), ("clubs", "Which student clubs are there?"),
-            ("about", "Tell me about PCCOE"), ("contact", "College contact details")]
-    out = [q for cat, q in pool if cat in have] or [q for _, q in pool[:6]]
-    return out[:6]
+    """Generate suggestions from indexed document titles and headings, never a topic-specific fixed pool."""
+    rows = db.execute(text(
+        "SELECT title, heading FROM ("
+        "SELECT title, '' AS heading, count(*) AS n FROM chunks WHERE level='child' GROUP BY title "
+        "UNION ALL "
+        "SELECT title, heading, count(*) AS n FROM chunks WHERE level='child' AND coalesce(heading,'')<>'' GROUP BY title, heading"
+        ") x ORDER BY n DESC, title LIMIT 24")).all()
+    out = []
+    seen = set()
+    for title, heading in rows:
+        label = heading.strip() or title.strip()
+        if not label:
+            continue
+        variants = (
+            f"What does the official source say about {label}?",
+            f"Summarize the key information about {label}.",
+            f"Which details are published under {label}?",
+        )
+        for q in variants:
+            key = q.casefold()
+            if key not in seen:
+                seen.add(key)
+                out.append(q)
+            if len(out) >= 6:
+                return out
+    return out or ["What official information is available in the indexed college sources?"]

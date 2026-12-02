@@ -132,24 +132,36 @@ def chunk_units(units: list[Unit]) -> list[ChunkDraft]:
                 out.append(parent)
                 parent_key = len(out) - 1
             pieces: list[str] = []
+            piece_meta: list[dict] = []
             buf = ""
             for b in blocks:
                 if b.kind == "table":
                     if buf:
                         pieces.append(buf)
+                        piece_meta.append({})
                         buf = ""
-                    pieces.extend(_table_pieces(b, max_tok))
+                    table_pieces = _table_pieces(b, max_tok)
+                    pieces.extend(table_pieces)
+                    headers = [h for h in (b.rows[0] if b.header and b.rows else []) if h]
+                    piece_meta.extend({
+                        "table": True,
+                        "table_headers": headers,
+                        "table_range": b.cells or "",
+                        "low_confidence": unit.status == "low_confidence",
+                    } for _ in table_pieces)
                     continue
                 for part in _split_text(b.render(), max_tok):
                     if buf and tokens(buf + "\n" + part) > target:
                         pieces.append(buf)
+                        piece_meta.append({})
                         tail = " ".join(buf.split()[-int(overlap / 1.3):]) if overlap and b.kind == "text" else ""
                         buf = (tail + " … " + part) if tail and tokens(tail + part) <= max_tok else part
                     else:
                         buf = f"{buf}\n{part}" if buf else part
             if buf:
                 pieces.append(buf)
-            for p in pieces:
+                piece_meta.append({})
+            for p, meta in zip(pieces, piece_meta):
                 p = p.strip()
                 if len(p) < 15:
                     continue
@@ -157,5 +169,5 @@ def chunk_units(units: list[Unit]) -> list[ChunkDraft]:
                 if h in seen:
                     continue
                 seen.add(h)
-                out.append(ChunkDraft(p, unit.unit_type, unit.number, heading, _clause(p), parent_key=parent_key))
+                out.append(ChunkDraft(p, unit.unit_type, unit.number, heading, _clause(p), parent_key=parent_key, meta=meta))
     return out

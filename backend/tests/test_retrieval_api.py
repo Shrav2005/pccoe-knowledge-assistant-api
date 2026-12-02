@@ -118,6 +118,30 @@ def test_fts_and_vector_candidates_both_contribute(corpus):
         assert search.vector(s, "how much does the girls hostel cost", a, 10)
 
 
+def test_table_chunks_preserve_headers_and_followup_plan(corpus):
+    ingest("https://www.pccoepune.com/pdf/intake-matrix.pdf", "Programme-wise Seat Matrix 2026-27",
+           [page(1, "The published seat matrix.", heading="Sanctioned intake"),
+            Unit("page", 2, blocks=[
+                Block("heading", "Branch-wise sanctioned intake", level=2),
+                Block("table", rows=[
+                    ["Programme", "Branch", "Sanctioned Intake", "CAP Seats", "Institute Level Seats"],
+                    ["B.Tech", "Computer Engineering", "120", "108", "12"],
+                    ["B.Tech", "Information Technology", "60", "54", "6"],
+                ], header=True),
+            ])], fmt="pdf")
+    plan = __import__("app.retrieval.planner", fromlist=["build_plan"]).build_plan(
+        "OBC students seats for engineering B.Tech branch wise", []
+    )
+    assert plan.output_format == "table" and plan.requires_table
+    assert plan.original == "OBC students seats for engineering B.Tech branch wise"
+    with session_scope() as s:
+        row = s.execute(text(
+            "SELECT meta FROM chunks c JOIN documents d ON d.id=c.document_id "
+            "WHERE d.title='Programme-wise Seat Matrix 2026-27' AND c.meta->>'table'='true' LIMIT 1"
+        )).first()
+    assert row and "Sanctioned Intake" in row.meta["table_headers"]
+
+
 # ---------------------------------------------------------------- answers & citations
 
 def test_citation_validation_flags_unsupported_numbers(corpus):
