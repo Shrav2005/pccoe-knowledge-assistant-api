@@ -104,7 +104,11 @@ def analyze(question: str, history: list[str]) -> QueryAnalysis:
     # follow-up resolution: bounded recent user turns; the current question's own constraints always win
     words = text.split()
     previous = next((h for h in reversed(history[-6:]) if not small_talk_kind(h) and len(h.split()) >= 2), None)
-    elliptical = len(words) <= 8 and (tx.FOLLOWUP_CUES.search(text) or not own_topics)
+    # A question that names its own topic ("which companies visit this college for placements") is a NEW question, even if it
+    # contains "this"/"that". Only short, topic-less messages ("and IT?", "his email?", "what about mechanical") are follow-ups.
+    explicit = re.search(r"^\s*(and|also|what about|how about|ani|aur)\b|\b(his|her|their|them|he|she|they|same one|uska|uski|unka|unki|tyacha|tichi)\b",
+                         text, re.I)
+    elliptical = len(words) <= 8 and (not own_topics or (explicit and len(words) <= 5))
     if previous and elliptical:
         a.is_followup = True
         a.resolved = f"{previous} — follow-up: {text}"

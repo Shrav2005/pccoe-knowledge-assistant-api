@@ -184,3 +184,15 @@ def test_invisible_characters_are_stripped():
     html = f"<html><body><h2>Course:{zw} Distributed{zw} Systems</h2><p>Code:{zw} BCER27PC01</p></body></html>".encode()
     parsed = parsers.parse("html", html, "https://x/syllabus.php")
     assert zw not in parsed.text and "Distributed Systems" in parsed.text
+
+
+def test_new_question_is_not_treated_as_followup():
+    from app.retrieval import query as q
+
+    hist = ["Who is the HOD of Computer Engineering?"]
+    a = q.analyze("broo which companies visit this college for placements", hist)
+    assert not a.is_followup and a.departments == []
+    a = q.analyze("and IT?", hist)
+    assert a.is_followup and a.departments == ["Information Technology"] and "hod" in a.topics
+    a = q.analyze("his email?", hist)
+    assert a.is_followup and a.departments == ["Computer Engineering"]

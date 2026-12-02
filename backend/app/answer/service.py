@@ -168,7 +168,12 @@ def answer(question: str, history: list[str] | None = None, user_id: int | None 
                 return _finish(res, a, timings, t0, user_id)
             except llm.LLMUnavailable:
                 pass
-        return _finish(_abstain(a, r.hits, r.reason, debug), a, timings, t0, user_id)
+        # Soft gate: plausible evidence goes to the model, which must answer only from it or reply NOT_IN_SOURCES
+        # (and every citation is validated). Refuse up front only when nothing relevant was retrieved.
+        plausible = bool(r.hits) and llm.enabled() and (r.coverage >= 0.34 or max((h.rerank or 0) for h in r.hits[:5]) >= 0.01)
+        if not plausible:
+            return _finish(_abstain(a, r.hits, r.reason, debug), a, timings, t0, user_id)
+        debug["soft_gate"] = True
 
     evidence = r.hits
     t = time.perf_counter()
