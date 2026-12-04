@@ -2,8 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
     "api_proxy": {
-      "root": "vercel-api",
-      "framework": "other"
+      "root": "vercel-api"
     },
     "frontend": {
       "root": "frontend",
